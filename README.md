@@ -175,6 +175,20 @@ This gives `build/BloodTV-<version>-android-tv-arm64-dev.apk`, signed with your 
 
 ---
 
+## Where do I get channels?
+
+BloodTV is only a player: it comes with a few test streams, but no channels or playlists. You add your own, for example from:
+
+- **Your TV or internet provider.** If you pay for IPTV, ask for your M3U link or Xtream Codes login (server, username and password), and whether your plan includes HD or 4K channels.
+- **Free public channels.** [iptv-org](https://github.com/iptv-org/iptv) collects publicly available streams from around the world. 4K is rare, and some links stop working or only play in certain countries.
+- **Your own antenna.** A network tuner such as [HDHomeRun](https://info.hdhomerun.com/info/http_api) offers its channels as a playlist at `http://hdhomerun.local/lineup.m3u`. Channels broadcast in MPEG-2, common in the US, [don't play on Windows](#windows-10-and-11-64-bit).
+
+Then add the link or login with `Cmd+L` (`Ctrl+L` on Windows and Linux), or **+ Source** on Android TV.
+
+Picture quality comes from the stream: BloodTV can't turn an SD channel into HD or 4K. If your playlist has several versions of a channel, pick the one marked FHD, UHD or 4K.
+
+---
+
 ## Build From Source
 
 ### Requirements
