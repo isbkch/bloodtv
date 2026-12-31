@@ -143,7 +143,6 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     let update_jobs: Shared<Mutex<Vec<UpdateJob>>> = Shared.new_mutex<Vec<UpdateJob>>([])
     let update_inbox: Shared<Mutex<Vec<UpdateStage>>> = Shared.new_mutex<Vec<UpdateStage>>([])
     let cancel_bg: Shared<Atomic<bool>> = Shared.new_atomic(false)
-    let sync_stop: Shared<Atomic<bool>> = Shared.new_atomic(true)
 
     let relay_ch = std.sync.Channel.new<bloodtv.relay.Relay>(4)
     send_relay(relay_ch, relay.share())
@@ -233,10 +232,9 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
                     Shared.release_atomic(move stop)
                 }
 
-                code = window_loop(mut a, relay, sync_ch, sync_stop, fetch_jobs, inbox, epg_jobs, epg_inbox, logo_jobs, logo_inbox, update_jobs, update_inbox, lib_path, cache_path, move script)
+                code = window_loop(mut a, relay, sync_ch, fetch_jobs, inbox, epg_jobs, epg_inbox, logo_jobs, logo_inbox, update_jobs, update_inbox, lib_path, cache_path, move script)
 
                 cancel_bg.with { c => c.store(true, .Release) }
-                sync_stop.with { s => s.store(true, .Release) }
                 relay.stop()
                 std.tasks.Task.join_ok(move http_task)
                 std.tasks.Task.join_ok(move pump_task)
@@ -267,7 +265,6 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     Shared.release_mutex(move update_jobs)
     Shared.release_mutex(move update_inbox)
     Shared.release_atomic(move cancel_bg)
-    Shared.release_atomic(move sync_stop)
     relay.release()
     std.sys.Net.close_quiet(move listener)
     // Everything is saved and closed, so the new version can take over.
@@ -513,7 +510,6 @@ priv fn window_loop(
     mut a: App,
     relay: bloodtv.relay.Relay,
     sync_ch: std.sync.Channel<(bloodtv.relay.SyncServer, i32)>,
-    sync_stop: Shared<Atomic<bool>>,
     fetch_jobs: Shared<Mutex<Vec<FetchJob>>>,
     inbox: Shared<Mutex<Vec<FetchResult>>>,
     epg_jobs: Shared<Mutex<Vec<str>>>,
@@ -530,6 +526,8 @@ priv fn window_loop(
     let r = if headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
     let screen = Screen {}
+    // The sync server on screen, at most one.
+    let sync_srv = Vec.new_linear<bloodtv.relay.SyncServer>()
     if !headless {
         screen.media_keys = .Some(bloodtv.window.MediaKeys.open())
     }
@@ -663,7 +661,7 @@ priv fn window_loop(
         }
 
         // The sync server stops itself after too many wrong codes
-        if a.sync_dialog_open && !a.sync_url.is_empty() && sync_stop.with({ s => s.load(.Acquire) }) {
+        if a.sync_dialog_open && !a.sync_url.is_empty() && !sync_srv.is_empty_linear() && sync_srv.view_linear()[0].is_stopping() {
             a.lock_sync()
             changed = true
         }
@@ -871,11 +869,9 @@ priv fn window_loop(
                     let _ = try std.sys.write_text(lib_path, std.json.encode(a.library))
                 }
                 .StartLanSync => {
-                    sync_stop.with { s => s.store(true, .Release) }
-                    std.time.sleep(std.time.millis(20))
-                    sync_stop.with { s => s.store(false, .Release) }
+                    stop_sync(mut sync_srv)
                     let payload = bloodtv.core.export_backup_json(a.library, a.now_unix, true)
-                    let opened_sync: Option<(bloodtv.relay.SyncServer, std.os.Fd)> = try bloodtv.relay.SyncServer.open_with_stop(payload, sync_stop.share())
+                    let opened_sync: Option<(bloodtv.relay.SyncServer, std.os.Fd)> = try bloodtv.relay.SyncServer.open(payload)
                     if move opened_sync is .Some((srv, fd)) {
                         a.sync_url = srv.sync_url()
                         a.sync_code = srv.code.clone()
@@ -887,6 +883,7 @@ priv fn window_loop(
                             }
                             a.sync_qr = uploaded
                         }
+                        sync_srv.push_linear(srv.share())
                         let raw_fd = std.os.into_raw(move fd)
                         match sync_ch.send((move srv, raw_fd)) {
                             .Ok(_) => {}
@@ -908,7 +905,7 @@ priv fn window_loop(
                     }
                 }
                 .StopLanSync => {
-                    sync_stop.with { s => s.store(true, .Release) }
+                    stop_sync(mut sync_srv)
                 }
                 .CheckUpdate => {
                     update_jobs.with_mutex { mut q => q.push(.Check) }
@@ -1157,10 +1154,21 @@ priv fn window_loop(
     }
 
     save_active_vod_resume(mut a, screen)
-    sync_stop.with { s => s.store(true, .Release) }
+    Vec.drain_with(move sync_srv) { move s => s.stop(); s.release() }
     close_screen(mut screen, relay)
     let _ = try std.sys.write_text(lib_path, std.json.encode(a.library))
     0
+}
+
+/// Stops the sync server on screen, if any. Each server has its own stop flag, so one that is busy with a client
+/// still sees it when the next server is already open.
+priv fn stop_sync(mut srv: Vec<bloodtv.relay.SyncServer>) {
+    loop {
+        match (try srv.pop_linear()) {
+            .Ok(s) => { s.stop(); s.release() }
+            .Err(_) => break
+        }
+    }
 }
 
 priv fn save_active_vod_resume(mut a: App, screen: Screen) needs { bloodtv.player.Av, bloodtv.player.Mf } {

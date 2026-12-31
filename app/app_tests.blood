@@ -408,6 +408,18 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
     a.pending = []
     a.hear(.CloseSyncDialog)
     assert !a.sync_dialog_open && a.pending[0] is .StopLanSync
+
+    // Every other dialog replaces this one and stops its server. Opening it twice keeps the code on screen.
+    let others: Vec<Msg> = [.OpenUrlDialog, .OpenEpgDialog, .OpenUpdateDialog, .OpenLanguageDialog]
+    for other in others {
+        a.hear(.OpenSyncDialog)
+        a.sync_url = "http://192.168.1.42:5000/#A7K9M2"
+        a.pending = []
+        a.hear(.OpenSyncDialog)
+        assert a.pending.is_empty() && !a.sync_url.is_empty()
+        a.hear(other.clone())
+        assert !a.sync_dialog_open && a.sync_url.is_empty() && a.pending[0] is .StopLanSync
+    }
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {

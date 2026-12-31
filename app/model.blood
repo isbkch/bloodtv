@@ -655,11 +655,8 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.pending.push(.OpenFilePanel)
         }
         .OpenUrlDialog => {
+            a.close_dialogs()
             a.url_dialog_open = true
-            a.epg_dialog_open = false
-            a.sync_dialog_open = false
-            a.update_dialog_open = false
-            a.language_dialog_open = false
             a.url_input = ""
             a.name_input = ""
             a.xtream_user = ""
@@ -722,11 +719,8 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.pending.push(.SaveLibrary)
         }
         .OpenEpgDialog => {
+            a.close_dialogs()
             a.epg_dialog_open = true
-            a.url_dialog_open = false
-            a.sync_dialog_open = false
-            a.update_dialog_open = false
-            a.language_dialog_open = false
             a.epg_input = a.library.epg_url.clone()
         }
         .CloseEpgDialog => {
@@ -851,12 +845,10 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             }
         }
         .OpenSyncDialog => {
+            // Already showing a code that works; a new one would cut off a TV that is using it.
+            if a.sync_dialog_open && !a.sync_url.is_empty() { return }
+            a.close_dialogs()
             a.sync_dialog_open = true
-            a.sync_locked = false
-            a.url_dialog_open = false
-            a.epg_dialog_open = false
-            a.update_dialog_open = false
-            a.language_dialog_open = false
             a.pending.push(.StartLanSync)
         }
         .CloseSyncDialog => {
@@ -874,10 +866,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.pending.push(.ImportBackupPanel)
         }
         .OpenUpdateDialog => {
-            if a.sync_dialog_open { a.hear(.CloseSyncDialog) }
-            a.url_dialog_open = false
-            a.epg_dialog_open = false
-            a.language_dialog_open = false
+            a.close_dialogs()
             a.update_dialog_open = true
             if !(a.update_stage is .Available(_)) { a.start_update_check() }
         }
@@ -909,10 +898,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.about_icon = .None
         }
         .OpenLanguageDialog => {
-            if a.sync_dialog_open { a.hear(.CloseSyncDialog) }
-            a.url_dialog_open = false
-            a.epg_dialog_open = false
-            a.update_dialog_open = false
+            a.close_dialogs()
             a.language_dialog_open = true
         }
         .CloseLanguageDialog => {
@@ -948,6 +934,15 @@ pub fn short_label(loc: str) -> str {
 }
 
 /// Shows that the running LAN sync server shut itself down. Its code is dead, so stop displaying it.
+/// Only one dialog shows at a time. Closing the sync one also stops its server, which hands out the library.
+priv fn App.close_dialogs(mut a: App) {
+    if a.sync_dialog_open { a.hear(.CloseSyncDialog) }
+    a.url_dialog_open = false
+    a.epg_dialog_open = false
+    a.update_dialog_open = false
+    a.language_dialog_open = false
+}
+
 pub fn App.lock_sync(mut a: App) {
     a.sync_locked = true
     a.sync_url = ""
