@@ -195,9 +195,18 @@ pub fn pts_delta_seconds(start: u64, end: u64) -> f64 {
     diff.to_f64() / PTS_CLOCK.to_f64()
 }
 
+/// Whether the clock was set anew between two timestamps: an advert, a restarted encoder, a new connection. Pictures
+/// don't arrive in the order they are shown, so a timestamp slightly before the last one is normal.
+pub fn pts_jumped(last: u64, next: u64) -> bool {
+    let ahead = if next >= last { next - last } else { (PTS_MOD - last) + next }
+    ahead > PTS_CLOCK * 10 && PTS_MOD - ahead > PTS_CLOCK * 3
+}
+
 pub struct TsSegment {
     pub seq: u64
     pub duration: f64
+    /// The clock was set anew where this segment starts.
+    pub discontinuity: bool = false
     pub data: Vec<u8>
 }
 
@@ -225,6 +234,10 @@ pub struct TsSegmenter {
     priv last_pts: Option<u64> = .None
     /// The video has shown a keyframe, and has not since gone a whole segment without one.
     priv has_keyframes: bool = false
+    /// The current segment starts where the clock was set anew.
+    priv after_jump: bool = false
+    /// Such segments that have left the window, for `EXT-X-DISCONTINUITY-SEQUENCE`.
+    priv jumps_gone: u64 = 0
     pub segments: Vec<TsSegment> = []
 }
 
@@ -305,6 +318,14 @@ priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
     if is_video || is_radio {
         let pts = parse_pes_pts(pkt, info)
         if pts is .Some(p) {
+            if s.last_pts is .Some(last) && pts_jumped(last, p) {
+                if !s.current.is_empty() {
+                    s.commit_segment(s.current_duration())
+                    cut = true
+                }
+                s.after_jump = true
+                s.seg_start_pts = .None
+            }
             if s.seg_start_pts is .None { s.seg_start_pts = .Some(p) }
             s.last_pts = .Some(p)
         }
@@ -360,8 +381,10 @@ priv fn TsSegmenter.commit_segment(mut s: TsSegmenter, dur: f64) {
     let data = std.bytes.Bytes.into_vec(std.mem.take(mut s.current))
     let seq = s.next_seq
     s.next_seq += 1
-    s.segments.push(TsSegment { seq, duration: dur, data })
+    s.segments.push(TsSegment { seq, duration: dur, discontinuity: s.after_jump, data })
+    s.after_jump = false
     while s.segments.len() > s.window_size {
+        if s.segments[0].discontinuity { s.jumps_gone += 1 }
         let _ = try s.segments.remove(0)
     }
 }
@@ -391,9 +414,14 @@ pub fn TsSegmenter.playlist(s: TsSegmenter) -> str {
     out.push_u64(target)
     out.push_str("\n#EXT-X-MEDIA-SEQUENCE:")
     out.push_u64(s.segments[0].seq)
+    if s.jumps_gone > 0 {
+        out.push_str("\n#EXT-X-DISCONTINUITY-SEQUENCE:")
+        out.push_u64(s.jumps_gone)
+    }
     out.push_str("\n")
 
     for seg in s.segments {
+        if seg.discontinuity { out.push_str("#EXT-X-DISCONTINUITY\n") }
         out.push_str("#EXTINF:")
         out.push_str(format_duration(seg.duration))
         out.push_str(",\nseg-")
