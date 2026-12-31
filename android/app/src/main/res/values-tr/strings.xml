@@ -41,6 +41,7 @@
     <string name="add_favorite">☆ Favorilere Ekle</string>
     <string name="stream_error">Yayın Hatası</string>
     <string name="retry_stream">Yayını Yeniden Dene</string>
+    <string name="reconnecting">Yeniden bağlanıyor…</string>
     <string name="play">Oynat</string>
     <string name="pause">Duraklat</string>
     <string name="previous_channel">Önceki Kanal</string>

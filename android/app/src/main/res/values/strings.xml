@@ -44,6 +44,7 @@
     <string name="add_favorite">☆ Favorite</string>
     <string name="stream_error">Stream Error</string>
     <string name="retry_stream">Retry Stream</string>
+    <string name="reconnecting">Reconnecting…</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="previous_channel">Prev Ch</string>

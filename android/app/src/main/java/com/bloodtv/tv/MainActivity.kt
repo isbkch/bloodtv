@@ -8,7 +8,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,15 +54,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -98,7 +91,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BloodTvTheme(content: @Composable () -> Unit) {
+internal fun BloodTvTheme(content: @Composable () -> Unit) {
     val scheme = darkColorScheme(
         primary = Crimson,
         onPrimary = Color.White,
@@ -895,9 +888,8 @@ private fun TvGuideTimeline(state: BloodTvUiState, onPlay: (Channel) -> Unit) {
     }
 }
 
-@OptIn(UnstableApi::class)
 @Composable
-private fun PlayerScreen(
+internal fun PlayerScreen(
     channel: Channel,
     epgEntry: EpgEntry?,
     isFavorite: Boolean,
@@ -912,44 +904,28 @@ private fun PlayerScreen(
     var showOsd by remember { mutableStateOf(true) }
     var osdNonce by remember { mutableIntStateOf(0) }
     var isPlaying by remember { mutableStateOf(true) }
-    var playbackError by remember { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var audioTracks by remember { mutableStateOf<List<Pair<String, TrackSelectionOverride>>>(emptyList()) }
     var subtitleTracks by remember { mutableStateOf<List<Pair<String, TrackSelectionOverride?>>>(emptyList()) }
-    var audioIndex by remember { mutableIntStateOf(0) }
-    var subIndex by remember { mutableIntStateOf(0) }
 
+    val scope = rememberCoroutineScope()
     val exoPlayer = remember(channel.url, reloadNonce) {
-        val headers = mutableMapOf<String, String>()
-        if (channel.referrer.isNotBlank()) headers["Referer"] = channel.referrer
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setUserAgent(channel.userAgent.ifBlank { "BloodTV/0.8.3 (Android TV)" })
-            .setDefaultRequestProperties(headers)
-        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
-
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build()
-            .apply {
-                setMediaItem(MediaItem.fromUri(channel.url))
-                if (channel.isVod && initialResumeMs >= 5_000L) {
-                    seekTo(initialResumeMs)
-                }
-                playWhenReady = true
-                prepare()
-            }
+        channelPlayer(context, channel).apply {
+            if (channel.isVod && initialResumeMs >= 5_000L) seekTo(initialResumeMs)
+        }
+    }
+    val connection = remember(exoPlayer) { LiveConnection(exoPlayer, live = !channel.isVod, scope) }
+    val playbackError = connection.failure
+    var audioIndex by remember(exoPlayer) { mutableIntStateOf(0) }
+    var subIndex by remember(exoPlayer) { mutableIntStateOf(0) }
+    LaunchedEffect(playbackError) {
+        if (playbackError != null) showOsd = true
     }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                playbackError = error.errorCodeName + (error.message?.let { ": $it" } ?: "")
-                showOsd = true
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -975,12 +951,14 @@ private fun PlayerScreen(
             }
         }
         exoPlayer.addListener(listener)
+        // Here and not where the player is made: by now the last channel's player has hung up.
+        connection.open()
         onDispose {
             if (channel.isVod) {
                 onSaveResume(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             }
             exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            connection.close()
         }
     }
 
@@ -1045,6 +1023,19 @@ private fun PlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
+        if (connection.reconnecting) {
+            Text(
+                text = words(R.string.reconnecting),
+                color = TextPrimary,
+                fontSize = 16.sp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xDD12151E))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            )
+        }
+
         if (showOsd) {
             // Top Gradient + Channel & EPG Bar
             Row(
@@ -1092,10 +1083,11 @@ private fun PlayerScreen(
                 ) {
                     Text(words(R.string.stream_error), color = Crimson, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text(playbackError ?: "", color = TextMuted, fontSize = 13.sp)
+                    Text(
+                        playbackError.errorCodeName + (playbackError.message?.let { ": $it" } ?: ""),
+                        color = TextMuted, fontSize = 13.sp)
                     Spacer(Modifier.height(14.dp))
                     TvActionButton(words(R.string.retry_stream), true, onClick = {
-                        playbackError = null
                         reloadNonce++
                     })
                 }
@@ -1124,7 +1116,6 @@ private fun PlayerScreen(
                 TvActionButton(words(R.string.previous_channel), false, onClick = onZapPrev)
                 TvActionButton(words(R.string.next_channel), false, onClick = onZapNext)
                 TvActionButton(words(R.string.retry), false, onClick = {
-                    playbackError = null
                     reloadNonce++
                 })
 

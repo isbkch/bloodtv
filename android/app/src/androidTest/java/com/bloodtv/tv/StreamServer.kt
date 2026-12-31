@@ -1,0 +1,77 @@
+package com.bloodtv.tv
+
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.Closeable
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+/**
+ * A provider on this device. `/drop…` sends a short clip and hangs up, `/live…` repeats it until the player leaves,
+ * `/film…` has a length and serves ranges, `/busy…` answers 503, and anything else is a web page.
+ */
+class StreamServer : Closeable {
+    private val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.ts").use { it.readBytes() }
+    private val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    private val requests = CopyOnWriteArrayList<String>()
+    private val open = CopyOnWriteArrayList<String>()
+
+    /** A path whose next answers are a web page, as when an account expires. */
+    @Volatile var expired: String? = null
+
+    init {
+        thread(isDaemon = true) {
+            while (true) {
+                val s = runCatching { listener.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) { runCatching { s.use(::answer) } }
+            }
+        }
+    }
+
+    fun url(path: String) = "http://127.0.0.1:${listener.localPort}$path"
+
+    fun asked(path: String) = requests.count { it == path }
+
+    /** Paths being streamed right now. */
+    fun streaming(): List<String> = open.toList()
+
+    override fun close() = listener.close()
+
+    private fun answer(s: Socket) {
+        val lines = generateSequence(s.getInputStream().bufferedReader()::readLine).takeWhile { it.isNotEmpty() }.toList()
+        val path = lines.first().split(' ')[1]
+        val from = lines.firstOrNull { it.startsWith("Range: bytes=", ignoreCase = true) }
+            ?.substringAfter('=')?.substringBefore('-')?.toInt() ?: 0
+        requests += path
+        val out = s.getOutputStream()
+        fun head(status: String, vararg more: String) =
+            out.write((listOf("HTTP/1.1 $status", "Connection: close") + more).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray())
+        open += path
+        try {
+            when {
+                path == expired -> { head("200 OK", "Content-Type: text/html"); out.write("<html>Expired</html>".toByteArray()) }
+                path.startsWith("/busy") -> head("503 Service Unavailable", "Content-Length: 0")
+                path.startsWith("/drop") -> { head("200 OK", "Content-Type: video/mp2t"); out.write(clip) }
+                path.startsWith("/film") -> {
+                    val part = "Content-Range: bytes $from-${clip.size - 1}/${clip.size}"
+                    head("206 Partial Content", part, "Content-Length: ${clip.size - from}", "Accept-Ranges: bytes")
+                    out.write(clip, from, clip.size - from)
+                }
+                path.startsWith("/live") -> {
+                    head("200 OK", "Content-Type: video/mp2t")
+                    while (true) {
+                        for (at in clip.indices step 188 * 20) {
+                            out.write(clip, at, minOf(188 * 20, clip.size - at))
+                            Thread.sleep(30)
+                        }
+                    }
+                }
+                else -> { head("200 OK", "Content-Type: text/html"); out.write("<html>No such channel</html>".toByteArray()) }
+            }
+        } finally {
+            open -= path
+        }
+    }
+}

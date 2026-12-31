@@ -19,6 +19,7 @@ blood test --list
 ./scripts/coverage               # blood test + PGO coverage; fails under 90% function coverage
 ./scripts/bundle                 # build/BloodTV.app, ad-hoc signed (--dmg to package)
 ./scripts/build_android          # cross-compiles core_ffi, then builds the release APK into build/
+./scripts/test_android           # Android UI and playback tests on an arm64 emulator or device (CI only compiles them)
 ./scripts/setup_linux_deps       # Linux only (sudo): Clang >= 19, dev packages, mpv, wgpu-native v29
 ./scripts/bundle_linux           # Linux tarball + .deb into build/
 ./scripts/bundle_windows         # Windows only (Git Bash): portable zip into build/

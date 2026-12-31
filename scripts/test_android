@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Runs the Android TV UI and playback tests on an arm64 device or emulator. Uses the one in ANDROID_SERIAL, or starts
+# the emulator named in BLOODTV_AVD. Arguments go to Gradle, for example one class:
+#   ./scripts/test_android -Pandroid.testInstrumentationRunnerArguments.class=com.bloodtv.tv.PlayerTest
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+AVD="${BLOODTV_AVD:-BloodTV_TV}"
+PORT=5584
+ADB="$ANDROID_HOME/platform-tools/adb"
+IMAGE="system-images;android-34;android-tv;arm64-v8a"
+
+if [[ ! -s "$ROOT/android/app/src/main/jniLibs/arm64-v8a/libbloodtv_core.so" ]]; then
+    "$ROOT/scripts/build_android"
+fi
+if [[ -z "${JAVA_HOME:-}" && -d /opt/homebrew/opt/openjdk@21 ]]; then
+    export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+fi
+
+if [[ -z "${ANDROID_SERIAL:-}" ]]; then
+    export ANDROID_SERIAL="emulator-$PORT"
+    if ! "$ADB" -s "$ANDROID_SERIAL" get-state >/dev/null 2>&1; then
+        if ! "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx "$AVD"; then
+            echo "No emulator named $AVD. Create it with:" >&2
+            echo "  sdkmanager \"$IMAGE\"" >&2
+            echo "  avdmanager create avd -n $AVD -k \"$IMAGE\" -d tv_1080p" >&2
+            exit 1
+        fi
+        echo "==> Starting $AVD"
+        "$ANDROID_HOME/emulator/emulator" -avd "$AVD" -port "$PORT" -no-window -no-audio -no-boot-anim -no-snapshot-save \
+            >/dev/null 2>&1 &
+        trap '"$ADB" -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true' EXIT
+        for _ in $(seq 1 90); do
+            [[ "$("$ADB" -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+        done
+        [[ "$("$ADB" -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+    fi
+fi
+
+cd "$ROOT/android"
+./gradlew :app:connectedDebugAndroidTest "$@"

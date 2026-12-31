@@ -38,6 +38,7 @@
     <string name="add_favorite">☆ Dodaj do ulubionych</string>
     <string name="stream_error">Błąd strumienia</string>
     <string name="retry_stream">Połącz ponownie</string>
+    <string name="reconnecting">Ponowne łączenie…</string>
     <string name="play">Odtwórz</string>
     <string name="pause">Wstrzymaj</string>
     <string name="previous_channel">Poprz. kanał</string>
