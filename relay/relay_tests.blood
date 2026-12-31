@@ -728,8 +728,27 @@ test "switching channels isolates stale generations from the new stream's bytes,
     }
 }
 
+test "the pump gives up on failures in a row, not on drops over an evening" {
+    let dead = Retry {}
+    assert dead.after(false, 5) is .Some(_) && dead.after(false, 5) is .Some(_) && dead.after(false, 5) is .None
+
+    let evening = Retry {}
+    for _ in 0..50u64 { assert evening.after(true, 600_000) == .Some(600) }
+    // Two failures while the provider restarts, then it is back.
+    assert evening.after(false, 5) == .Some(600) && evening.after(false, 5) == .Some(1200)
+    assert evening.after(true, 600_000) == .Some(600)
+    assert evening.after(false, 5) is .Some(_)
+
+    // One that sends a little and hangs up each time is asked less and less often.
+    let flaky = Retry {}
+    let waits: Vec<u64> = []
+    for _ in 0..8u64 { waits.push(flaky.after(true, 100) ?? 0) }
+    assert waits == [600, 1200, 2400, 2400, 2400, 2400, 10_000, 10_000]
+}
+
 /// An upstream that never ends a response: it logs `open <path>` per request and `close <path>` once the relay
-/// hangs up. `/down*` answers 503 at once and `/hang*` never answers.
+/// hangs up. `/down*` answers 503 at once, `/hang*` never answers, `/drop*` sends a stream and hangs up, and
+/// `/page*` sends a web page and hangs up.
 priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
     let fd = std.os.from_raw(raw_fd)
     let ts = make_test_ts_stream()
@@ -745,6 +764,13 @@ priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Share
             log.with_mutex { mut l => l.push("open ${path}") }
             if path.starts_with("/down") {
                 let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+                std.sys.Net.close_quiet(move c)
+            } else if path.starts_with("/page") {
+                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nAccount expired"))
+                std.sys.Net.close_quiet(move c)
+            } else if path.starts_with("/drop") {
+                let _ = try std.sys.Net.send(c, http_head(200, "video/mp2t", ts.len(), "").view_of())
+                let _ = try std.sys.Net.send(c, ts.view_of())
                 std.sys.Net.close_quiet(move c)
             } else {
                 if !path.starts_with("/hang") {
@@ -869,7 +895,7 @@ test "switching or stopping a channel hangs up its upstream connection and never
                 // A late request for the channel we left is refused without contacting the provider.
                 let stale_resp = http_get_raw(r_port, "GET", hls_path)
 
-                // Outlast the pump's 800ms retry delay so any reconnect would show up.
+                // Outlast the pump's 600ms retry delay so any reconnect would show up.
                 std.time.sleep(std.time.millis(1000))
                 let down_opens = times_logged(log, "open /down.ts")
                 let a_opens = times_logged(log, "open /a.ts")
@@ -890,6 +916,79 @@ test "switching or stopping a channel hangs up its upstream connection and never
                 assert stale_resp.starts_with("HTTP/1.1 404")
                 assert down_opens == 1 && a_opens == 1 && b_opens == 1 && hang_opens == 1
                 assert !end.connected && end.error is .None && end.bytes_received == 0
+            }
+        }
+    }
+}
+
+test "the pump reconnects after every drop, and gives up on a page that isn't a stream" {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move up_listener)
+        let up = "http://127.0.0.1:${std.sys.Net.local_port(up_listener)?}"
+        let up_raw = up_listener.borrow().raw_fd()
+        let _ = try std.sys.Net.set_nonblocking(up_listener, true)
+        let up_stop = Shared.new_atomic(false)
+        defer Shared.release_atomic(move up_stop)
+        let log: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex(move log)
+        let (relay, r_listener) = Relay.open()?
+        defer {
+            relay.stop()
+            relay.release()
+            std.sys.Net.close_quiet(move r_listener)
+        }
+        let ch = std.sync.Channel.new<Relay>(2)
+        defer std.sync.Channel.close_drain(move ch, { move r => r.release() })
+        send_relay_ch(ch, relay.share())
+
+        ch.with_receiver { given =>
+            scope {
+                let up_task = fork {
+                    let l = log.share()
+                    let s = up_stop.share()
+                    run_live_upstream(up_raw, l, s)
+                    Shared.release_mutex(move l)
+                    Shared.release_atomic(move s)
+                }
+                let pump_task = fork {
+                    let rx = given.share()
+                    defer std.sync.Receiver.release(move rx)
+                    if move (try rx.recv()).ok() is .Some(r) {
+                        r.run_pump()
+                        r.release()
+                    }
+                }
+
+                // Three failures used to be the limit for the whole channel.
+                let _ = relay.prepare(bloodtv.core.Channel { name: "Drops", url: "${up}/drop.ts" })
+                for _ in 0..800u64 {
+                    if times_logged(log, "open /drop.ts") >= 4 { break }
+                    std.time.sleep(std.time.millis(10))
+                }
+                let drops = times_logged(log, "open /drop.ts")
+                let dropping = relay.status()
+
+                // The next channel starts without waiting for the last one's retry.
+                let clock = std.time.Timer.start()
+                let _ = relay.prepare(bloodtv.core.Channel { name: "Page", url: "${up}/page" })
+                let page_open = wait_logged(log, "open /page")
+                let switch_ms = clock.elapsed_ms()
+                for _ in 0..500u64 {
+                    if relay.status().error is .Some(_) { break }
+                    std.time.sleep(std.time.millis(10))
+                }
+                let page = relay.status()
+                let pages = times_logged(log, "open /page")
+
+                up_stop.with { s => s.store(true, .Release) }
+                relay.stop()
+                std.tasks.Task.join_ok(move up_task)
+                std.tasks.Task.join_ok(move pump_task)
+
+                assert drops == 4 && dropping.error is .None && dropping.segments_ready > 0
+                assert page_open && switch_ms < 500
+                assert page.error == .Some(CONNECTION_LOST) && pages == 3
             }
         }
     }

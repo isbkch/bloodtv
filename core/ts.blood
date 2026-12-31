@@ -211,6 +211,8 @@ pub struct TsSegmenter {
     pub video_codec: u8 = STREAM_TYPE_H264
     /// The sound that times the segments of a channel without video.
     pub audio_pid: Option<u16> = .None
+    /// Packets read so far. A reply that isn't MPEG-TS, such as an error page, has none.
+    pub packets: u64 = 0
     pub pat_packet: Vec<u8> = []
     pub pmt_packet: Vec<u8> = []
     priv leftover: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -267,6 +269,7 @@ pub fn TsSegmenter.flush(mut s: TsSegmenter) -> bool {
 
 priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
     let .Some(info) = parse_ts_packet(pkt) else { return false }
+    s.packets += 1
     let cut = false
 
     // Track PAT

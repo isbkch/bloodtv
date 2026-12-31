@@ -276,6 +276,8 @@ priv fn send_rel(ch: std.sync.Channel<bloodtv.relay.Relay>, move r: bloodtv.rela
 priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let _ = bloodtv.relay.ipv4_of_sockaddr([16u8, 2u8, 0u8, 80u8, 10u8, 0u8, 0u8, 1u8], 16)
     let _ = bloodtv.relay.ipv4_of_sockaddr([16u8, 30u8, 0u8, 80u8, 10u8, 0u8, 0u8, 1u8], 16)
+    let retry = bloodtv.relay.Retry {}
+    for delivered in [true, false, false, false] { let _ = retry.after(delivered, 5) }
     for value in ["bytes=0-1", "bytes=5-", "bytes=-3", "bytes=3-1", "bytes=x-1", ""] {
         if bloodtv.relay.parse_range(value) is .Some(range) { let _ = range.within(4) }
     }
