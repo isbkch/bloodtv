@@ -214,7 +214,7 @@ internal fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel) {
                 checksAtLaunch = state.updateCheckAtLaunch,
                 allowNote = Updates.allowNote(context),
                 notes = remember(page) { page?.let { Updates.page(context, it) } },
-                onNotes = { page -> runCatching { context.startActivity(page) }.getOrNull() },
+                onNotes = { context.startActivity(it) },
                 onInstall = { vm.installUpdate() },
                 onCheck = { vm.checkForUpdate() },
                 onChecksAtLaunch = { vm.setUpdateCheckAtLaunch(it) },

@@ -116,7 +116,7 @@ class Updates(
         }
 
         private fun opens(context: Context, ask: Intent): Boolean =
-            context.packageManager.queryIntentActivities(ask, 0)
+            context.packageManager.queryIntentActivities(ask, PackageManager.MATCH_DEFAULT_ONLY)
                 .any { !it.activityInfo.packageName.endsWith("frameworkpackagestubs") }
     }
 }
