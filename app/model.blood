@@ -292,6 +292,22 @@ pub fn App.page_count(a: App) -> u64 {
     (a.visible.len() + PAGE_SIZE - 1) / PAGE_SIZE
 }
 
+/// Row of the playing channel in the list as it is now: a search, a filter or a refresh may have moved it since
+/// it was picked. `.None` when it isn't listed. With nothing playing, the first row.
+priv fn App.watching_row(a: App) -> Option<u64> {
+    let .Some(w) = a.watching else { return .Some(0) }
+    // The same address can be listed twice, so the row that was picked comes first.
+    if a.is_at_row(w.channel.url, w.visible_index) { return .Some(w.visible_index) }
+    for i in 0..a.visible.len() {
+        if a.is_at_row(w.channel.url, i) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn App.is_at_row(a: App, url: str, row: u64) -> bool {
+    row < a.visible.len() && a.visible[row] < a.channels.len() && a.channels[a.visible[row]].url == url
+}
+
 pub fn App.is_watching(a: App) -> bool {
     a.watching is .Some(_)
 }
@@ -533,15 +549,12 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         }
         .Zap(dir) => {
             if a.visible.is_empty() { return }
-            let cur = match a.watching {
-                .Some(w) => w.visible_index
-                .None => 0
-            }
             let n = a.visible.len()
-            let next = if dir < 0 {
-                if cur == 0 { n - 1 } else { cur - 1 }
-            } else {
-                (cur + 1) % n
+            let next = match a.watching_row() {
+                .Some(cur) if dir < 0 => if cur == 0 { n - 1 } else { cur - 1 }
+                .Some(cur) => (cur + 1) % n
+                // What is playing isn't in this list, so start at the end the user is moving from.
+                .None => if dir < 0 { n - 1 } else { 0 }
             }
             let ch_idx = a.visible[next]
             if ch_idx < a.channels.len() {
