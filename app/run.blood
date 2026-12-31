@@ -814,7 +814,9 @@ priv fn window_loop(
                         .Some(text) => {
                             let chs = bloodtv.core.parse_m3u(text)
                             let epg_u = bloodtv.core.parse_m3u_epg_url(text)
-                            let _ = save_playlist_cache(cache_path, key, title, chs.view_of(), epg_u ?? "", a.now_unix)
+                            if !chs.is_empty() {
+                                let _ = save_playlist_cache(cache_path, key, title, chs.view_of(), epg_u ?? "", a.now_unix)
+                            }
                             let count = chs.len()
                             a.show_playlist(key, title, move chs, [])
                             a.tell(.LoadedFromFile(count))
