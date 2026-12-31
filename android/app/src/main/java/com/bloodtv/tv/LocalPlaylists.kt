@@ -41,11 +41,16 @@ class LocalPlaylists(private val context: Context, private val maxBytes: Int = 6
         }
     }
 
+    /** The name of the copy of this file, whether or not there is one yet. */
+    fun copyOf(uri: Uri): String {
+        val hash = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray())
+        return hash.take(16).joinToString("") { "%02x".format(it) } + ".m3u"
+    }
+
     /** Keeps a copy and returns its name. The same file chosen again replaces its earlier copy. */
     fun save(uri: Uri, bytes: ByteArray): String = orUnreadable {
         dir.mkdirs()
-        val hash = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray())
-        val name = hash.take(16).joinToString("") { "%02x".format(it) } + ".m3u"
+        val name = copyOf(uri)
         val file = AtomicFile(File(dir, name))
         val out = file.startWrite()
         try {

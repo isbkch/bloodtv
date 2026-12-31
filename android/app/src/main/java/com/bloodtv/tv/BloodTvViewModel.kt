@@ -425,7 +425,9 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun importPlaylistFile(uri: Uri, name: String = "", epgUrl: String = "") {
         importJob?.cancel()
         importJob = viewModelScope.launch {
-            val label = name.trim().ifEmpty {
+            // A file that is already here keeps its name unless a new one is given.
+            val known = _state.value.sources.find { it.isFile && it.location == localPlaylists.copyOf(uri) }?.name.orEmpty()
+            val label = name.trim().ifEmpty { known }.ifEmpty {
                 withContext(Dispatchers.IO) { localPlaylists.nameOf(uri) }.ifEmpty { defaultName(R.string.default_m3u_name) }
             }
             _state.update {

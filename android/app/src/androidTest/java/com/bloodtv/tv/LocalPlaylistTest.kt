@@ -138,6 +138,13 @@ class LocalPlaylistTest {
         waitFor("the other file") { it.shows("Other") }
         assertEquals(listOf("a", "Named"), state().sources.map { it.name })
         assertEquals(2, copies.list()!!.size)
+
+        vm { it.importPlaylistFile(fileOf("b.m3u", playlist("Another"))) }
+        waitFor("the other file again") { it.shows("Another") }
+        assertEquals(listOf("a", "Named"), state().sources.map { it.name })
+        vm { it.importPlaylistFile(fileOf("b.m3u", playlist("Last")), "Renamed") }
+        waitFor("the other file with a new name") { it.shows("Last") }
+        assertEquals(listOf("a", "Renamed"), state().sources.map { it.name })
     }
 
     @Test
