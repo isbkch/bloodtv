@@ -152,7 +152,7 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
 
 /// Formats the About dialog version subtitle (e.g. `Version 0.6.0 (1)`).
 pub fn about_version_label(version: str, build: str, l: Lang) -> str {
-    if version.is_empty() { return Text.Version("0.9.0", "beta").say(l) }
+    if version.is_empty() { return Text.Version("0.10.0", "beta").say(l) }
     Text.Version(version.clone(), build.clone()).say(l)
 }
 
