@@ -10,11 +10,12 @@ import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 /**
- * Another app's files. `insert` writes one, `delete` unplugs the drive. Java, because it runs in the test APK's own
+ * Another app's files. `insert` writes one, `delete` unplugs the drive, and `slow…` takes a second to read. Java, because it runs in the test APK's own
  * process, and that APK doesn't carry Kotlin's library.
  */
 public class TestFiles extends ContentProvider {
@@ -44,7 +45,17 @@ public class TestFiles extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY);
+        if (!uri.getLastPathSegment().startsWith("slow")) {
+            return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+        return openPipeHelper(uri, mode, null, null, (out, from, type, options, none) -> {
+            try (OutputStream to = new ParcelFileDescriptor.AutoCloseOutputStream(out)) {
+                Thread.sleep(1000);
+                Files.copy(file(from).toPath(), to);
+            } catch (IOException | InterruptedException e) {
+                // The reader left.
+            }
+        });
     }
 
     @Override

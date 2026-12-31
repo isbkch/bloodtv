@@ -158,6 +158,34 @@ class LocalPlaylistTest {
     }
 
     @Test
+    fun aReplacedImportLeavesNoCopy() {
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        vm { it.importPlaylistFile(fileOf("slow.m3u", playlist("First")), "First") }
+        Thread.sleep(300)
+        vm { it.importPlaylistFile(fileOf("b.m3u", playlist("Second"))) }
+        waitFor("the second file") { it.shows("Second") }
+        // The first one's read ends only now.
+        Thread.sleep(1500)
+        assertEquals(1, copies.list()!!.size)
+        assertEquals(listOf("b"), state().sources.map { it.name })
+    }
+
+    @Test
+    fun aRestartClearsOnlyCopiesWithoutAPlaylist() {
+        open(fileOf("a.m3u", playlist("One")))
+        waitFor("the channels") { it.shows("One") }
+        val used = copies.listFiles()!!.single()
+        activity!!.close()
+        File(copies, "left.m3u").writeText("x")
+        // As a write that was cut short leaves it on older systems.
+        assertTrue(used.renameTo(File(copies, used.name + ".bak")))
+
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        waitFor("the channels after a restart") { it.shows("One") }
+        assertEquals(listOf(used.name), copies.list()!!.toList())
+    }
+
+    @Test
     fun removingItDeletesTheCopyAndBackupsLeaveItOut() {
         open(fileOf("a.m3u", playlist("One")))
         waitFor("the channels") { it.shows("One") }

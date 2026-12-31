@@ -62,6 +62,12 @@ class LocalPlaylists(private val context: Context, private val maxBytes: Int = 6
 
     fun delete(name: String) = AtomicFile(File(dir, name)).delete()
 
+    /** Deletes the copies that no playlist uses, left by an import that was replaced or cut short. */
+    fun keepOnly(names: Set<String>) {
+        // Before Android 11, a write that was cut short leaves the good copy under this ending.
+        dir.listFiles()?.filter { it.name.removeSuffix(".bak") !in names }?.forEach { it.delete() }
+    }
+
     private fun <T> orUnreadable(work: () -> T): T = try {
         work()
     } catch (e: IOException) {
