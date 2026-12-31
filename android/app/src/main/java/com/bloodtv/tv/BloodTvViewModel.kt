@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,6 +114,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val ver = runCatching { NativeCore.version() }.getOrDefault("0.9.0")
         val savedFavs = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
         val savedSources = loadSavedSources()
+        localPlaylists.keepOnly(savedSources.filter { it.isFile }.map { it.location }.toSet())
         val savedResumes = loadResumePositions()
         val savedEpgUrl = prefs.getString("epg_url", "") ?: ""
         val activeIdx = prefs.getInt("active_source", -1)
@@ -432,6 +434,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             inBackground {
                 val bytes = localPlaylists.read(uri)
                 if (NativeCore.parseM3u(bytes).channels.isEmpty()) throw UiException(UiText.of(R.string.error_no_channels))
+                // Another file may have been opened during the read, which cancelling doesn't interrupt.
+                ensureActive()
                 localPlaylists.save(uri, bytes)
             }.onSuccess { copy ->
                 val idx = upsertSource(SavedSource(name = label, location = copy, isFile = true))
