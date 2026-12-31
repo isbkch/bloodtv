@@ -416,6 +416,10 @@ test "Xtream Codes URL builders and Live/VOD JSON decoders" {
     assert lib.resume_position(ep_ch.url) == 0.0 // >= 95% auto-cleared
 }
 
+priv fn resume_at(url: str) -> ResumeEntry {
+    ResumeEntry { url: url.clone(), position_secs: 60.0, duration_secs: 3600.0 }
+}
+
 test "JSON backup export/parse/merge and pure-Blood QR encoder (Versions 1-4)" {
     let lib = Library {
         playlists: [
@@ -442,6 +446,13 @@ test "JSON backup export/parse/merge and pure-Blood QR encoder (Versions 1-4)" {
     assert dst.playlists.len() == 2 && dst.favorites.len() == 1 && dst.epg_url == "https://epg.example/guide.xml"
     assert dst.resume_position("http://tv.example/m.mp4") == 120.0
     assert merge_backup(mut dst, bundle, true) == 2
+
+    // Resume positions keep their order, newest first, ahead of the ones already there.
+    let watched = Library { resume_positions: [resume_at("new"), resume_at("mid"), resume_at("old")] }
+    let .Some(saved) = parse_backup_json(export_backup_json(watched, 1, false)) else { assert false; return }
+    let other = Library { resume_positions: [resume_at("here")] }
+    let _ = merge_backup(mut other, saved, false)
+    assert other.resume_positions == [resume_at("new"), resume_at("mid"), resume_at("old"), resume_at("here")]
 
     // Pure-Blood QR encoder across versions 1..4 + oversize rejection
     let .Some(q1) = encode_qr("http://1.2.3.4/AB") else { assert false; return }
