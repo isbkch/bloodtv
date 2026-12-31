@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Stands in for a file manager: its own app, with files that BloodTV can only reach through it -->
+        <provider
+            android:name="com.bloodtv.tv.TestFiles"
+            android:authorities="com.bloodtv.tv.test.files"
+            android:exported="true" />
+        <activity
+            android:name="com.bloodtv.tv.TestPicker"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.GET_CONTENT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.OPENABLE" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
