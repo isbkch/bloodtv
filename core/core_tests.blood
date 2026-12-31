@@ -288,6 +288,14 @@ test "XMLTV EPG parser handles timestamps, timezones, CDATA, gzip fallback, and 
     assert t_start is .Some(s1) && t_tz is .Some(s2) && s1 == s2
     assert parse_xmltv_time("short") is .None
     assert parse_xmltv_time("20261399999999") is .None
+    assert parse_xmltv_time("20261227160000+0000") == t_start && parse_xmltv_time("20261227160000 UTC") == t_start
+    // Text that isn't ASCII, in the date and in the zone
+    assert parse_xmltv_time("222222é2222222") is .None
+    assert parse_xmltv_time("2026122716000é") is .None
+    assert parse_xmltv_time("20261227160000 +é00é") == t_start
+    assert parse_xmltv_time("20261227160000 -0é0") == t_start
+    let odd = "<tv><programme start=\"2026010é000000\" stop=\"20260101010000\" channel=\"a\"><title>x</title></programme></tv>"
+    assert parse_xmltv(std.bytes.of_str(odd)).total_programs <= 1
 
     let xml_doc = """
 <?xml version="1.0" encoding="UTF-8"?>
