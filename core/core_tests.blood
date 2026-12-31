@@ -341,6 +341,17 @@ test "Xtream Codes URL builders and Live/VOD JSON decoders" {
     assert cfg.vod_stream_url("99", "") == "http://provider.example:8080/movie/alice/secret/99.mp4"
     assert cfg.vod_stream_url("99", "mkv") == "http://provider.example:8080/movie/alice/secret/99.mkv"
 
+    // Characters that would end the value are escaped; the others keep the URL that favorites are stored under.
+    let odd = XtreamConfig { server: "http://h:80", username: "me@x.com", password: "a&b#c+d%e/f?g=h é" }
+    assert odd.api_url("x") == "http://h:80/player_api.php?username=me@x.com&password=a%26b%23c%2Bd%25e/f?g%3Dh%20%C3%A9&action=x"
+    assert odd.epg_url() == "http://h:80/xmltv.php?username=me@x.com&password=a%26b%23c%2Bd%25e/f?g%3Dh%20%C3%A9"
+    assert odd.live_stream_url("7") == "http://h:80/live/me@x.com/a&b%23c+d%25e%2Ff%3Fg=h%20%C3%A9/7.ts"
+    assert odd.series_stream_url("7", "") == "http://h:80/series/me@x.com/a&b%23c+d%25e%2Ff%3Fg=h%20%C3%A9/7.mp4"
+    // A login typed in already escaped isn't escaped twice.
+    let typed = XtreamConfig { server: "http://h:80", username: "u%40x", password: "p%26%2fq%" }
+    assert typed.live_stream_url("7") == "http://h:80/live/u%40x/p%26%2fq%25/7.ts"
+    assert typed.series_info_url("5") == "http://h:80/player_api.php?username=u%40x&password=p%26%2fq%25&action=get_series_info&series_id=5"
+
     let cats = parse_xtream_categories("[{\"category_id\":\"10\",\"category_name\":\"Sports\"},{\"category_id\":20,\"category_name\":\"Sci-Fi\"}]")
     assert cats.get_cloned("10") == .Some("Sports")
     assert cats.get_cloned("20") == .Some("Sci-Fi")

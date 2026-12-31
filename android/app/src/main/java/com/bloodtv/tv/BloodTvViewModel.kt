@@ -2,6 +2,7 @@ package com.bloodtv.tv
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,6 +27,16 @@ import javax.net.ssl.SSLException
 private class HttpStatusException(val code: Int) : Exception("HTTP $code")
 
 const val SYNC_ADDRESS_EXAMPLE = "192.168.1.42:54321/A7K9M2"
+
+/**
+ * Escapes a login for a query. Like `escape_login` in `core/xtream.blood`, it keeps a `%XX` that was typed in
+ * already escaped.
+ */
+private fun escapeLogin(value: String): String =
+    Uri.encode(value.replace(Regex("%(?![0-9A-Fa-f]{2})"), "%25"), "%")
+
+private fun loginQuery(src: SavedSource): String =
+    "username=${escapeLogin(src.username)}&password=${escapeLogin(src.password)}"
 
 private fun explain(err: Throwable): UiText = when (err) {
     is UiException -> err.text
@@ -139,7 +150,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val res = runCatching {
                 val base = src.location.trimEnd('/')
-                val auth = "username=${src.username}&password=${src.password}"
+                val auth = loginQuery(src)
                 val raw = httpGetBytes("$base/player_api.php?$auth&action=get_series_info&series_id=${item.seriesId}")
                     .decodeToString()
                 NativeCore.parseXtreamSeriesInfo(base, src.username, src.password, item.seriesId, raw)
@@ -450,7 +461,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             val result = runCatching {
                 if (src.isXtream) {
                     val base = src.location.trimEnd('/')
-                    val auth = "username=${src.username}&password=${src.password}"
+                    val auth = loginQuery(src)
                     val liveCats = httpGetBytes("$base/player_api.php?$auth&action=get_live_categories")
                         .decodeToString()
                     val liveStreams = httpGetBytes("$base/player_api.php?$auth&action=get_live_streams")
