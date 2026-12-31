@@ -66,8 +66,7 @@ priv fn set_aside(path: str) -> Option<str> needs { std.sys.Fs } {
         let taken: Option<bool> = try std.sys.Fs.exists(kept)
         if taken ?? true { continue }
         if (try std.sys.Fs.rename(path, kept)) is .Err(_) { return .None }
-        let dir = std.path.parent(path) ?? ""
-        return .Some(std.path.relative(dir, kept))
+        return .Some(std.path.file_name_in(std.path.host_flavor(), kept) ?? kept)
     }
     .None
 }
