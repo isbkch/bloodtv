@@ -201,8 +201,12 @@ pub struct TsSegment {
     pub data: Vec<u8>
 }
 
+/// 16 MB at the usual limit: over 5 seconds between keyframes at 25 Mbit/s.
+priv const KEYFRAME_ROOM: u64 = 8
+
 pub struct TsSegmenter {
     pub target_secs: f64 = 2.0
+    /// Where a segment ends if nothing marks a better place. Video with keyframes gets `KEYFRAME_ROOM` times as much.
     pub max_seg_bytes: u64 = 2_097_152
     pub window_size: u64 = 6
     pub next_seq: u64 = 1
@@ -219,6 +223,8 @@ pub struct TsSegmenter {
     priv current: std.bytes.Bytes = std.bytes.Bytes.new()
     priv seg_start_pts: Option<u64> = .None
     priv last_pts: Option<u64> = .None
+    /// The video has shown a keyframe, and has not since gone a whole segment without one.
+    priv has_keyframes: bool = false
     pub segments: Vec<TsSegment> = []
 }
 
@@ -304,14 +310,18 @@ priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
         }
         let elapsed = s.current_duration()
         let can_start = if is_video { is_video_keyframe(pkt, info, s.video_codec) } else { pts is .Some(_) }
+        if is_video && can_start { s.has_keyframes = true }
         if elapsed >= s.target_secs && !s.current.is_empty() && can_start {
             s.commit_segment(elapsed)
             s.seg_start_pts = pts
             s.last_pts = pts
             cut = true
         }
-    } else if s.current.len() >= s.max_seg_bytes {
-        // Fallback cut if stream has no video PID or no RAI/IDR markers
+    }
+    // Fallback cut if stream has no video PID or no RAI/IDR markers
+    let full = s.current.len() >= s.max_seg_bytes * KEYFRAME_ROOM
+    if !cut && (full || ((!is_video || info.pusi) && s.current.len() >= s.byte_limit())) {
+        if full { s.has_keyframes = false }
         let elapsed = s.current_duration()
         s.commit_segment(if elapsed > 0.2 { elapsed } else { s.target_secs })
         s.seg_start_pts = s.last_pts
@@ -330,6 +340,13 @@ priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
 
     s.current.push_bytes(pkt)
     cut
+}
+
+/// How long the current segment may grow without a keyframe to end it.
+priv fn TsSegmenter.byte_limit(s: TsSegmenter) -> u64 {
+    // With no video or no clock there is no keyframe to wait for. A video that has shown none by now has none we know.
+    let hopeless = s.video_pid is .None || s.seg_start_pts is .None || (!s.has_keyframes && s.current_duration() >= s.target_secs * 2.0)
+    if hopeless { s.max_seg_bytes } else { s.max_seg_bytes * KEYFRAME_ROOM }
 }
 
 priv fn TsSegmenter.current_duration(s: TsSegmenter) -> f64 {

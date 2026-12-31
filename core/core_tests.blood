@@ -277,6 +277,48 @@ test "a radio channel is cut by its sound's clock" {
     assert seg.get_segment(3) is .Some(d) && d[2] == 0x00 && d[188 + 1] == 0x50
 }
 
+/// `pictures` half a second apart, each followed by `size` packets of its data and one of sound; `key` says which
+/// are keyframes.
+priv fn make_video_run(pictures: u64, size: u64, key: (u64) -> bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in make_pat(0x1000) { out.push(b) }
+    for b in make_pmt_with_codec(0x1000, 0x0100, STREAM_TYPE_H264) { out.push(b) }
+    let data: Vec<u8> = Vec.filled(188, 0xFFu8)
+    data[0] = 0x47; data[1] = 0x01; data[2] = 0x00; data[3] = 0x10
+    let sound = data.clone()
+    sound[2] = 0x01
+    for i in 0..pictures {
+        for b in make_video_pes(0x0100, i * 45_000, false, .Some(if key(i) { 0x65 } else { 0x41 })) { out.push(b) }
+        for _ in 0..size { for b in data { out.push(b) } }
+        for b in sound { out.push(b) }
+    }
+    out
+}
+
+test "a high bitrate channel is cut at keyframes, and memory stays bounded without them" {
+    // Twenty packets is reached long before the next keyframe, two seconds on.
+    let seg = TsSegmenter { target_secs: 2.0, max_seg_bytes: 20 * 188, window_size: 100 }
+    let _ = seg.push(make_video_run(17, 30, { i => i % 4 == 0 }).view_of())
+    assert seg.segments.len() == 4
+    for s in seg.segments {
+        let first = s.data[(2 * 188)..(3 * 188)]
+        assert first[2] == 0x00 && (first[1] & 0x40) != 0 && first[23] == 0x65
+        assert s.duration > 1.9 && s.duration < 2.1
+    }
+
+    // No keyframe we recognise: cut by size once four seconds have shown none.
+    let blind = TsSegmenter { target_secs: 2.0, max_seg_bytes: 20 * 188, window_size: 100 }
+    let _ = blind.push(make_video_run(40, 10, { _ => false }).view_of())
+    assert blind.segments.len() >= 4
+    for s in blind.segments { assert s.duration <= 4.6 }
+
+    // One keyframe and then none: a segment never passes eight times the limit.
+    let lost = TsSegmenter { target_secs: 2.0, max_seg_bytes: 20 * 188, window_size: 100 }
+    let _ = lost.push(make_video_run(12, 100, { i => i == 0 }).view_of())
+    assert lost.segments.len() >= 5
+    for s in lost.segments { assert s.data.len() <= 164 * 188 }
+}
+
 test "MPEG-TS HEVC keyframe detection, PTS wrap-around, fallback max_seg_bytes cut, and malformed packets" {
     // Malformed / short packets
     assert parse_ts_packet([0x47, 0x00]) is .None
