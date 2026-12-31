@@ -43,6 +43,7 @@
     <string name="add_favorite">\u200F☆ إضافة إلى المفضلة</string>
     <string name="stream_error">خطأ في البث</string>
     <string name="retry_stream">إعادة محاولة البث</string>
+    <string name="reconnecting">جارٍ إعادة الاتصال…</string>
     <string name="play">تشغيل</string>
     <string name="pause">إيقاف مؤقت</string>
     <string name="previous_channel">القناة السابقة</string>
