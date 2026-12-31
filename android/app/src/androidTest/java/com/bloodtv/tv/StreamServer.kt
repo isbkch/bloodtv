@@ -9,11 +9,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /**
- * A provider on this device. `/drop…` sends a short clip and hangs up, `/live…` repeats it until the player leaves,
+ * A provider on this device. `/drop…` sends three seconds and hangs up, `/live…` goes on until the player leaves,
  * `/film…` has a length and serves ranges, `/busy…` answers 503, and anything else is a web page.
  */
 class StreamServer : Closeable {
-    private val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.ts").use { it.readBytes() }
+    private val long = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.ts").use { it.readBytes() }
+    private val clip = long.copyOf(long.size / 188 / 8 * 188)
     private val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val requests = CopyOnWriteArrayList<String>()
     private val open = CopyOnWriteArrayList<String>()
@@ -61,11 +62,12 @@ class StreamServer : Closeable {
                 }
                 path.startsWith("/live") -> {
                     head("200 OK", "Content-Type: video/mp2t")
+                    out.write(long)
+                    // Then empty packets, as a provider sends to keep its rate.
+                    val filler = ByteArray(188) { 0xFF.toByte() }.also { it[0] = 0x47; it[1] = 0x1F; it[3] = 0x10 }
                     while (true) {
-                        for (at in clip.indices step 188 * 20) {
-                            out.write(clip, at, minOf(188 * 20, clip.size - at))
-                            Thread.sleep(30)
-                        }
+                        out.write(filler)
+                        Thread.sleep(30)
                     }
                 }
                 else -> { head("200 OK", "Content-Type: text/html"); out.write("<html>No such channel</html>".toByteArray()) }

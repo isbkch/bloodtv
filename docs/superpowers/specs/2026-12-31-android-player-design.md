@@ -9,8 +9,9 @@ to press Retry, there is no channel list over the picture, and a playlist can on
   then 10 s, as `Retry` does in `relay/relay.blood`. Three connections in a row that never played end it with the
   error. Films, and channels in a format the device can't play, show their error at once. Leaving or changing channel
   cancels a waiting reconnect. One connection at a time: many accounts allow no more.
-- **Mini-guide.** A "Channels" button in the player's controls and the remote's Guide key open a panel over the
-  picture, on the side where a line ends. It holds the list that previous/next moves through, starting at the current
+- **Mini-guide.** A "Channels" button in the player's controls opens a panel over the picture, on the side where a line
+  ends. So does the arrow toward that side while the controls are hidden, and the Guide key where the system passes it
+  on: Google's Android TV keeps it for its own guide. It holds the list that previous/next moves through, starting at the current
   channel. OK plays a channel and closes the panel, as on the Mac. Back closes only the panel.
 - **Local playlists.** "Choose a file" in the add dialog opens the system's file picker. A file manager can also open
   an `.m3u` with BloodTV. The app keeps its own copy, so the drive can be removed, and choosing the same file again

@@ -43,6 +43,7 @@
     <string name="pause">Wstrzymaj</string>
     <string name="previous_channel">Poprz. kanał</string>
     <string name="next_channel">Nast. kanał</string>
+    <string name="channels">Kanały</string>
     <string name="retry">Spróbuj ponownie</string>
     <string name="audio">Dźwięk</string>
     <string name="audio_is">Dźwięk: %1$s</string>

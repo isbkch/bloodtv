@@ -48,6 +48,7 @@
     <string name="pause">إيقاف مؤقت</string>
     <string name="previous_channel">القناة السابقة</string>
     <string name="next_channel">القناة التالية</string>
+    <string name="channels">القنوات</string>
     <string name="retry">إعادة المحاولة</string>
     <string name="audio">الصوت</string>
     <string name="audio_is">الصوت: %1$s</string>

@@ -46,6 +46,7 @@
     <string name="pause">Duraklat</string>
     <string name="previous_channel">Önceki Kanal</string>
     <string name="next_channel">Sonraki Kanal</string>
+    <string name="channels">Kanallar</string>
     <string name="retry">Yeniden Dene</string>
     <string name="audio">Ses</string>
     <string name="audio_is">Ses: %1$s</string>

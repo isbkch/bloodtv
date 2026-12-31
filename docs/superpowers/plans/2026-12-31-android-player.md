@@ -47,9 +47,9 @@ Player.Listener` with observable `reconnecting: Boolean`, `failure: PlaybackExce
 **Produces:** `BloodTvUiState.zapList(): List<Channel>`, used by `zapChannel` too; `@Composable MiniGuide(channels,
 current, nowTitle: (Channel) -> String?, onPick, onClose)`.
 
-- [ ] Emulator tests with remote keys: opens on the current channel, OK picks and closes, Back closes only the panel,
+- [x] Emulator tests with remote keys: opens on the current channel, OK picks and closes, Back closes only the panel,
       focus stays inside, an unlisted channel still gets focus, right side in English and left in Arabic.
-- [ ] Implement, screenshot in English and Arabic, build, test, commit.
+- [x] Implement, screenshot in English and Arabic, build, test, commit.
 
 ### Task 3: Local playlists (`feat/android-local-import`)
 
