@@ -294,6 +294,7 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
     let _ = bloodtv.relay.resolve_url("http://a/c.m3u8", "//cdn/x.ts")
     let _ = bloodtv.relay.resolve_url("https://onlyhost", "/p.ts")
     let _ = bloodtv.relay.resolve_url("https://a/c.m3u8", "http://abs/x.ts")
+    for rel in ["HTTP://abs/x.ts", "data:,x", "?n=2", "", "1:2.ts"] { let _ = bloodtv.relay.resolve_url("http://h?x=1", rel) }
 
     // Test serve_local_only
     let open1: Option<(bloodtv.relay.Relay, std.os.Fd)> = try bloodtv.relay.Relay.open()

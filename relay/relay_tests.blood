@@ -79,6 +79,24 @@ test "resolve_url and rewrite_hls_playlist cover all URI forms" {
     assert resolve_url("https://onlyhost", "/p.ts") == "https://onlyhost/p.ts"
     assert resolve_url(base, "http://direct.example/x.ts") == "http://direct.example/x.ts"
 
+    // Absolute in any case, and schemes that aren't fetched.
+    assert resolve_url(base, "HTTP://cdn/Seg.ts") == "http://cdn/Seg.ts"
+    assert resolve_url(base, "data:text/plain;base64,AAAA") == "data:text/plain;base64,AAAA"
+    assert resolve_url(base, "skd://key/1") == "skd://key/1"
+    // A colon later in a name is no scheme.
+    assert resolve_url(base, "12:30/seg.ts") == "https://cdn.example/live/hd/12:30/seg.ts"
+    assert resolve_url(base, "a/b:c.ts") == "https://cdn.example/live/hd/a/b:c.ts"
+    // Only the query changes, and slashes in the old one don't count.
+    assert resolve_url(base, "?n=2") == "https://cdn.example/live/hd/master.m3u8?n=2"
+    assert resolve_url("http://h/a/live.m3u8?t=x/y#f/g", "seg.ts") == "http://h/a/seg.ts"
+    assert resolve_url(base, "") == base
+    // A base without a path.
+    assert resolve_url("http://h", "seg.ts") == "http://h/seg.ts"
+    assert resolve_url("http://h?x=1", "/seg.ts") == "http://h/seg.ts"
+    assert resolve_url("http://h?x=a/b", "seg.ts") == "http://h/seg.ts"
+    assert resolve_url("http://h", "?n=2") == "http://h/?n=2"
+    assert resolve_url("HTTP://h/a.m3u8", "//cdn/b.ts") == "http://cdn/b.ts"
+
     let m3u8 = """
 #EXTM3U
 #EXT-X-VERSION:3
@@ -102,6 +120,12 @@ seg1.ts
         assert open_target("${segment}00", key, route) is .None
         assert open_target("nothex", key, route) is .None
         assert open_target("00", key, route) is .None
+
+        // A key inside the playlist has nothing to fetch; a link of any other kind stays hidden.
+        let inline = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"DATA:;base64,AAAA\",IV=0x1\nseg1.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"ftp://user:pass@host/key\"\n"
+        let kept = rewrite_hls_playlist(inline, "https://cdn.example/live/index.m3u8", route, key) ?? ""
+        assert kept.contains("#EXT-X-KEY:METHOD=AES-128,URI=\"DATA:;base64,AAAA\",IV=0x1\n${route}?u=")
+        assert !kept.contains("cdn.example") && !kept.contains("pass") && !kept.contains("ftp")
     }
 }
 
