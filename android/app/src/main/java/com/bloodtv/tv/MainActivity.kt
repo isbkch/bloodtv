@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +38,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -64,15 +66,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val BgCanvas = Color(0xFF0B0C10)
-private val BgPanel = Color(0xFF12151E)
-private val BgCard = Color(0xFF181C28)
-private val BgCardFocused = Color(0xFF251A22)
-private val Crimson = Color(0xFFDC2626)
-private val CrimsonSoft = Color(0x33DC2626)
-private val TextPrimary = Color(0xFFF8FAFC)
-private val TextMuted = Color(0xFF94A3B8)
-private val BorderSubtle = Color(0xFF232838)
+internal val BgCanvas = Color(0xFF0B0C10)
+internal val BgPanel = Color(0xFF12151E)
+internal val BgCard = Color(0xFF181C28)
+internal val BgCardFocused = Color(0xFF251A22)
+internal val Crimson = Color(0xFFDC2626)
+internal val CrimsonSoft = Color(0x33DC2626)
+internal val TextPrimary = Color(0xFFF8FAFC)
+internal val TextMuted = Color(0xFF94A3B8)
+internal val BorderSubtle = Color(0xFF232838)
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -140,6 +142,9 @@ private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = vie
                 onToggleFavorite = { vm.toggleFavorite(playing.url) },
                 onZapPrev = { vm.zapChannel(-1) },
                 onZapNext = { vm.zapChannel(1) },
+                channels = remember(state.visibleIndices, state.channels) { state.zapList() },
+                nowTitle = { state.epg.entries[it.epgKey()]?.nowNext?.now?.title },
+                onPick = { vm.playChannel(it) },
             )
         } else {
             // The player replaces this screen, which would otherwise come back scrolled to the top
@@ -899,10 +904,18 @@ internal fun PlayerScreen(
     onToggleFavorite: () -> Unit,
     onZapPrev: () -> Unit,
     onZapNext: () -> Unit,
+    channels: List<Channel> = emptyList(),
+    nowTitle: (Channel) -> String? = { null },
+    onPick: (Channel) -> Unit = {},
 ) {
     val context = LocalContext.current
     var showOsd by remember { mutableStateOf(true) }
     var osdNonce by remember { mutableIntStateOf(0) }
+    var showGuide by remember { mutableStateOf(false) }
+    val openGuide = {
+        showGuide = channels.isNotEmpty()
+        if (showGuide) showOsd = false
+    }
     var isPlaying by remember { mutableStateOf(true) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var audioTracks by remember { mutableStateOf<List<Pair<String, TrackSelectionOverride>>>(emptyList()) }
@@ -982,30 +995,66 @@ internal fun PlayerScreen(
         }
     }
 
+    // Keys reach the player only while something in it has focus.
+    val picture = remember { FocusRequester() }
+    val mainControl = remember { FocusRequester() }
+    LaunchedEffect(showOsd, showGuide, playbackError != null) {
+        if (showOsd) mainControl.requestFocus() else if (!showGuide) picture.requestFocus()
+    }
+    val towardGuide = if (LocalLayoutDirection.current == LayoutDirection.Rtl) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+    // The key that brought the controls or the guide up: its release mustn't press what then has focus.
+    var wakeKey by remember { mutableIntStateOf(KeyEvent.KEYCODE_UNKNOWN) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { ev ->
+                val code = ev.nativeKeyEvent.keyCode
                 if (ev.type == KeyEventType.KeyDown) {
-                    showOsd = true
-                    osdNonce++
-                    when (ev.nativeKeyEvent.keyCode) {
+                    val woke = !showOsd && !showGuide
+                    if (!showGuide) {
+                        showOsd = true
+                        osdNonce++
+                    }
+                    when (code) {
+                        // Google's Android TV keeps this key for its own guide; other systems pass it on.
+                        KeyEvent.KEYCODE_GUIDE -> {
+                            if (showGuide) showGuide = false else openGuide()
+                            true
+                        }
                         KeyEvent.KEYCODE_CHANNEL_UP -> { onZapNext(); true }
                         KeyEvent.KEYCODE_CHANNEL_DOWN -> { onZapPrev(); true }
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             true
                         }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (woke) {
+                                wakeKey = code
+                                if (code == towardGuide) openGuide()
+                            }
+                            // Held down, it repeats.
+                            wakeKey == code
+                        }
                         else -> false
                     }
+                } else if (code == wakeKey) {
+                    wakeKey = KeyEvent.KEYCODE_UNKNOWN
+                    true
                 } else {
                     false
                 }
             }
-            .clickable {
-                showOsd = !showOsd
-                osdNonce++
+            .focusRequester(picture)
+            .focusable(enabled = !showOsd && !showGuide)
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    if (showGuide) showGuide = false else showOsd = !showOsd
+                    osdNonce++
+                }
             }
     ) {
         AndroidView(
@@ -1033,6 +1082,20 @@ internal fun PlayerScreen(
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xDD12151E))
                     .padding(horizontal = 18.dp, vertical = 10.dp)
+            )
+        }
+
+        if (showGuide) {
+            MiniGuide(
+                channels = channels,
+                current = channel,
+                nowTitle = nowTitle,
+                onPick = {
+                    showGuide = false
+                    onPick(it)
+                },
+                onClose = { showGuide = false },
+                modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
 
@@ -1087,7 +1150,7 @@ internal fun PlayerScreen(
                         playbackError.errorCodeName + (playbackError.message?.let { ": $it" } ?: ""),
                         color = TextMuted, fontSize = 13.sp)
                     Spacer(Modifier.height(14.dp))
-                    TvActionButton(words(R.string.retry_stream), true, onClick = {
+                    TvActionButton(words(R.string.retry_stream), true, Modifier.focusRequester(mainControl), onClick = {
                         reloadNonce++
                     })
                 }
@@ -1108,6 +1171,7 @@ internal fun PlayerScreen(
                 TvActionButton(
                     label = words(if (isPlaying) R.string.pause else R.string.play),
                     accent = true,
+                    modifier = if (playbackError == null) Modifier.focusRequester(mainControl) else Modifier,
                     onClick = {
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         osdNonce++
@@ -1115,6 +1179,7 @@ internal fun PlayerScreen(
                 )
                 TvActionButton(words(R.string.previous_channel), false, onClick = onZapPrev)
                 TvActionButton(words(R.string.next_channel), false, onClick = onZapNext)
+                if (channels.isNotEmpty()) TvActionButton(words(R.string.channels), false, onClick = openGuide)
                 TvActionButton(words(R.string.retry), false, onClick = {
                     reloadNonce++
                 })

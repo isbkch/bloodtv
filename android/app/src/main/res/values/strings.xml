@@ -49,6 +49,7 @@
     <string name="pause">Pause</string>
     <string name="previous_channel">Prev Ch</string>
     <string name="next_channel">Next Ch</string>
+    <string name="channels">Channels</string>
     <string name="retry">Retry</string>
     <string name="audio">Audio</string>
     <string name="audio_is">Audio: %1$s</string>

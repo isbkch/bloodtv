@@ -89,7 +89,11 @@ data class BloodTvUiState(
     val showEpgDialog: Boolean = false,
     val showSyncDialog: Boolean = false,
     val showLanguageDialog: Boolean = false,
-)
+) {
+    /** The channels that previous, next and the mini-guide move through. */
+    fun zapList(): List<Channel> =
+        if (visibleIndices.isEmpty()) channels else visibleIndices.mapNotNull { channels.getOrNull(it) }
+}
 
 class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("bloodtv_prefs", Context.MODE_PRIVATE)
@@ -386,11 +390,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun zapChannel(delta: Int) {
         val s = _state.value
         val cur = s.activeChannel ?: return
-        val pool = if (s.visibleIndices.isNotEmpty()) {
-            s.visibleIndices.mapNotNull { s.channels.getOrNull(it) }
-        } else {
-            s.channels
-        }
+        val pool = s.zapList()
         if (pool.isEmpty()) return
         val idx = pool.indexOfFirst { it.url == cur.url }.let { if (it < 0) 0 else it }
         val nextIdx = (idx + delta + pool.size) % pool.size

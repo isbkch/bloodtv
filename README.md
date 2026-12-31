@@ -315,7 +315,8 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 #### `v0.6.0` — Playback Hardening & Native Polish
 - [ ] **macOS `AudioToolbox` audio fallback** for MPEG-TS feeds using `MP2` / `AC3` / `DTS` (keeping zero external dylibs)
 - [x] **MPEG-TS 33-bit PTS wrap-around & backoff reconnects** for 24/7 live streams (Mac and Android TV)
-- [ ] **Android TV in-player Quick Channel Zap mini-guide**, local `.m3u` USB/storage import, and emulator/device UI tests
+- [x] **Android TV in-player Quick Channel Zap mini-guide** and emulator/device UI tests
+- [ ] **Android TV local `.m3u` import** from USB or storage
 - [x] **macOS AirPlay (`AVRoutePickerView`)**
 - [ ] Drag-and-drop `.m3u` window support
 
