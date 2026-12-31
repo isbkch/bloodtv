@@ -1,7 +1,7 @@
 /// Playlist and stream networking via macOS NSURLSession, Linux libcurl or Windows WinHTTP (one-shot HTTP GET and live byte streaming).
 Package {
     name: "bloodtv.sources"
-    version: "0.8.2"
+    version: "0.8.3"
     caps: [.Clock]
     test_caps: [.Clock, .Net, .Scheduler]
     deps: [

@@ -2,7 +2,7 @@
 namespace bloodtv.core_ffi
 
 test "core_ffi parses M3U, Xtream, XMLTV, fuzzy filter, and sample channels over C ABI" {
-    assert(version_str() == "0.8.2")
+    assert(version_str() == "0.8.3")
 
     let sample = sample_channels_json()
     let .Ok(sample_payload) = (try std.json.decode<PlaylistPayload>(sample)) else {
