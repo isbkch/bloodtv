@@ -413,7 +413,7 @@ priv fn Relay.handle_client(r: Relay, client: std.os.Fd) needs { std.sys.Net, st
     // reading so an idle connection cannot outlive the AirPlay session.
     if !r.admits(gen, local) { return }
     if tail == "hls" {
-        answer_hls_proxy(r, client, gen, query, head_only)
+        answer_hls_proxy(r, client, gen, query, range, head_only)
     } else if tail.starts_with("film.") {
         answer_film(r, client, gen, range, head_only)
     } else {

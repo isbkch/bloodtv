@@ -152,6 +152,8 @@ test "byte ranges parse and clip like a web server's" {
     assert parse_range("bytes=-200") == .Some(ByteRange { last: .Some(200) })
     for bad in ["bytes=-", "bytes=9-3", "bytes=0-1,5-6", "bytes=a-1", "items=0-1", ""] { assert parse_range(bad) is .None }
 
+    for value in ["0-1", "500-", "-200"] { assert parse_range("bytes=${value}") is .Some(r) && r.text() == value }
+
     assert ByteRange { first: .Some(0), last: .Some(9999) }.within(100) == .Some((0, 99))
     assert ByteRange { first: .Some(10) }.within(100) == .Some((10, 99))
     assert ByteRange { last: .Some(30) }.within(100) == .Some((70, 99))
@@ -170,7 +172,7 @@ test "byte ranges parse and clip like a web server's" {
 }
 
 /// A provider of `film` at any path: `/film*` honours Range, `/plain*` ignores it, and both refuse a request without
-/// the "FilmUA" User-Agent.
+/// the "FilmUA" User-Agent. `/list*` is a playlist with one file of each kind and another playlist.
 priv fn run_film_upstream(raw_fd: i32, film: [u8], stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
     let fd = std.os.from_raw(raw_fd)
     while !stop.with({ s => s.load(.Acquire) }) {
@@ -183,7 +185,17 @@ priv fn run_film_upstream(raw_fd: i32, film: [u8], stop: Shared<Atomic<bool>>) n
         let _ = try std.sys.Net.recv_upto(c, mut req, 4096)
         let text = req.to_str() ?? ""
         let range: Option<ByteRange> = if parse_request(text) is .Some((_, target, asked)) && !target.starts_with("/plain") { asked } else { .None }
-        if !text.contains("FilmUA") {
+        if text.starts_with("GET /list") {
+            let list = std.bytes.of_str("#EXTM3U\n#EXTINF:2,\n#EXT-X-BYTERANGE:10@20\nfilm.ts\n#EXTINF:2,\nplain.ts\n#EXTINF:2,\nlist\n")
+            let part: Option<(u64, u64)> = match range { .Some(asked) => asked.within(list.len()), .None => .None }
+            if part is .Some((from, to)) {
+                let _ = try std.sys.Net.send(c, http_head(206, "text/plain", to - from + 1, "Content-Range: bytes ${from}-${to}/${list.len()}\r\n").view_of())
+                let _ = try std.sys.Net.send(c, list[from..(to + 1)])
+            } else {
+                let _ = try std.sys.Net.send(c, http_head(200, "text/plain", list.len(), "").view_of())
+                let _ = try std.sys.Net.send(c, list)
+            }
+        } else if !text.contains("FilmUA") {
             let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
         } else if range is .Some(asked) {
             if asked.within(film.len()) is .Some((from, to)) {
@@ -224,7 +236,7 @@ priv fn http_get_range(port: u16, method: str, path: str, range: str) -> (str, V
     (std.text.from_utf8_lossy(raw[0..at]), raw.slice(at + 4, raw.len()))
 }
 
-test "a film that needs its own headers is relayed in the parts the player asks for" {
+test "films and HLS files that need their own headers are relayed in the parts the player asks for" {
     if std.os.target() is .Windows { return }
     provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         // Three slices long.
@@ -277,6 +289,18 @@ test "a film that needs its own headers is relayed in the parts the player asks 
                 let all = http_get_range(port, "GET", path, "")
                 let head = http_get_range(port, "HEAD", path, "")
                 let old = path
+
+                // HLS with many segments in one file.
+                let hls = film_path(relay, "http://127.0.0.1:${up_port}/list.m3u8", "FilmUA")
+                let list = std.text.from_utf8_lossy(http_get_range(port, "GET", hls, "bytes=0-9").1)
+                let files = list.lines().filter({ l => l.contains("?u=") }).map({ l => "${hls}?u=${split_at(l, "?u=").1}" })
+                let hls_part = http_get_range(port, "GET", files[0], "bytes=20-29")
+                let hls_past = http_get_range(port, "GET", files[0], "bytes=2000000-")
+                let hls_whole = http_get_range(port, "GET", files[0], "")
+                let hls_cut = http_get_range(port, "GET", files[1], "bytes=20-29")
+                let hls_cut_past = http_get_range(port, "GET", files[1], "bytes=2000000-")
+                let hls_nested = http_get_range(port, "GET", files[2], "bytes=0-9")
+
                 let plain = http_get_range(port, "GET", film_path(relay, "http://127.0.0.1:${up_port}/plain.mp4", "FilmUA"), "bytes=10-19")
                 let stale = http_get_range(port, "GET", old, "bytes=0-1")
                 let refused = http_get_range(port, "GET", film_path(relay, "http://127.0.0.1:${up_port}/film.mp4", "Other"), "bytes=0-1")
@@ -295,6 +319,14 @@ test "a film that needs its own headers is relayed in the parts the player asks 
                 assert all.0.starts_with("HTTP/1.1 200") && all.0.contains("Accept-Ranges: bytes") && all.1 == film
                 assert head.0.starts_with("HTTP/1.1 200") && head.0.contains("Content-Length: 2000000") && head.1.is_empty()
                 assert plain.0.starts_with("HTTP/1.1 206") && plain.0.contains("Content-Type: video/mp4") && plain.1 == film.slice(10, 20)
+                assert files.len() == 3
+                for got in [hls_part, hls_cut] {
+                    assert got.0.starts_with("HTTP/1.1 206") && got.0.contains("Content-Range: bytes 20-29/2000000") && got.1 == film.slice(20, 30)
+                }
+                assert hls_past.0.starts_with("HTTP/1.1 416") && hls_cut_past.0.starts_with("HTTP/1.1 416")
+                assert hls_whole.0.starts_with("HTTP/1.1 200") && hls_whole.1 == film
+                // A playlist is always rewritten whole.
+                assert hls_nested.0.starts_with("HTTP/1.1 200") && std.text.from_utf8_lossy(hls_nested.1).lines().len() == list.lines().len()
                 assert stale.0.starts_with("HTTP/1.1 404")
                 assert refused.0.starts_with("HTTP/1.1 502")
             }

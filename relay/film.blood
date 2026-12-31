@@ -10,7 +10,7 @@ priv const MAX_SLICE: u64 = 4_194_304
 priv const IDLE_CLIENT_MS: u64 = 60_000
 
 /// One `Range: bytes=` request: `first-last`, `first-`, or (`first` missing) the final `last` bytes.
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub struct ByteRange {
     pub first: Option<u64> = .None
     pub last: Option<u64> = .None
@@ -30,6 +30,13 @@ pub fn parse_range(value: str) -> Option<ByteRange> {
         (.Some(a), .Some(b)) if b < a => .None
         _ => .Some(ByteRange { first, last })
     }
+}
+
+/// As a request header writes it, after `bytes=`.
+pub fn ByteRange.text(r: ByteRange) -> str {
+    let first = match r.first { .Some(n) => "${n}", .None => "" }
+    let last = match r.last { .Some(n) => "${n}", .None => "" }
+    "${first}-${last}"
 }
 
 /// The first and last byte `r` covers in a file of `total` bytes, or `.None` if it has none of them.

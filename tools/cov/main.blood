@@ -286,7 +286,7 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
     let retry = bloodtv.relay.Retry {}
     for delivered in [true, false, false, false] { let _ = retry.after(delivered, 5) }
     for value in ["bytes=0-1", "bytes=5-", "bytes=-3", "bytes=3-1", "bytes=x-1", ""] {
-        if bloodtv.relay.parse_range(value) is .Some(range) { let _ = range.within(4) }
+        if bloodtv.relay.parse_range(value) is .Some(range) { let _ = range.within(4); let _ = range.text() }
     }
     assert bloodtv.relay.content_range_total("bytes 0-1/10") == .Some(10)
     let _ = bloodtv.relay.resolve_url("https://a/b/c.m3u8?x=1", "d.ts")
@@ -408,6 +408,7 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
             let manifest = http_raw(relay.port, "GET", hp)
             let token = manifest.split("${hu}?u=").get_cloned(1) ?? ""
             assert http_raw(relay.port, "GET", "${hp}?u=${token.trim()}").ends_with("DATA")
+            for range in ["bytes=0-1", "bytes=9-"] { let _ = http_raw(relay.port, "GET", "${hp}?u=${token.trim()} HTTP/1.1\r\nRange: ${range}\r\nX-Rest:") }
             let _ = http_raw(relay.port, "GET", "${hp}?u=bad")
             let _ = http_raw(relay.port, "POST", hp)
             let _ = http_raw(relay.port, "GET", "/bad/x")
