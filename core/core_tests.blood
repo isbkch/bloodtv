@@ -432,6 +432,12 @@ test "Library.remove_playlist and Epg.programs_in_window with format_hhmm" {
     assert lib.remove_playlist(0)
     assert lib.playlists.is_empty() && lib.active_playlist == 0
 
+    // Removing one above the active playlist keeps the same one active
+    for n in ["a", "b", "c"] { let _ = lib.add_playlist(PlaylistSource { name: n.clone(), location: "https://${n}/1.m3u" }) }
+    lib.active_playlist = 1
+    assert lib.remove_playlist(0) && lib.playlists[lib.active_playlist].name == "b"
+    assert lib.remove_playlist(1) && lib.playlists[lib.active_playlist].name == "b"
+
     let xml_doc = """
 <tv>
   <programme start="20261227180000 +0000" stop="20261227190000 +0000" channel="ch1"><title>Late Show</title></programme>
