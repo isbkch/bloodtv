@@ -99,8 +99,9 @@ pub fn Library.remove_playlist(mut lib: Library, idx: u64) -> bool {
     let _ = try lib.playlists.remove(idx)
     if lib.playlists.is_empty() {
         lib.active_playlist = 0
-    } else if lib.active_playlist >= lib.playlists.len() {
-        lib.active_playlist = lib.playlists.len() - 1
+    } else if idx < lib.active_playlist || lib.active_playlist >= lib.playlists.len() {
+        // The active playlist moved up a place, or was the last one and is gone.
+        lib.active_playlist -= 1
     }
     true
 }
