@@ -8,7 +8,8 @@ reachable, series groups are never listed, and the series page shows only the fi
 
 - **Sections.** Under All Channels and Favorites come Live TV, Movies and Series, each with its count. Clicking one opens
   it, lists its groups below it and shows everything in it on the right. One is open at a time. Clicking the open one
-  again closes it and leaves the right side as it is.
+  again closes it and leaves the right side as it is. If the right side shows something from outside the open section
+  (as after a playlist loads), the first click shows the section and only the next one closes it.
 - **Groups.** Every group is listed, in the provider's order, with its count. Under Movies the "Movies · " prefix is
   dropped, because the section already says it. Clicking a group shows only that group.
 - **When a playlist loads,** All Channels is selected and Live TV is open, so live groups are in view as they are now.
