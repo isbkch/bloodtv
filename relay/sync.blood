@@ -4,6 +4,10 @@ namespace bloodtv.relay
 
 /// Wrong pairing codes accepted before the server shuts down.
 pub const MAX_WRONG_CODES: u64 = 10
+/// Clients are served one at a time, so each gets only this long to send its request and to take the reply.
+priv const REQUEST_MS: u64 = 1000
+priv const REPLY_MS: u64 = 10_000
+priv const MAX_REQUEST: u64 = 4096
 priv const LANDING_HTML: str = "<!doctype html><html><body style=\"font-family:sans-serif;background:#0d0d10;color:#f4f4f6;padding:32px\"><h2>BloodTV LAN Sync</h2><p>In BloodTV on your Android TV, choose Sync from Mac / Backup and enter the address shown on your Mac.</p></body></html>"
 priv const CODE_ALPHABET: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -121,8 +125,8 @@ pub fn SyncServer.serve(s: SyncServer, listener: std.os.Fd) needs { std.sys.Net,
         if s.is_stopping() { break }
         match (try std.sys.Net.accept_nonblocking(listener)) {
             .Ok(client) => {
-                let _ = try std.sys.Net.set_nonblocking(client, false)
-                let outcome = handle_sync_client(s, client)
+                // The reads and writes below wait by themselves, so that a silent client can't hold up `stop()`.
+                let outcome: SyncOutcome = if (try std.sys.Net.set_nonblocking(client, true)).is_ok() { handle_sync_client(s, client) } else { .Fine }
                 std.sys.Net.close_quiet(move client)
                 match outcome {
                     .Fine => {}
@@ -142,61 +146,85 @@ priv enum SyncOutcome {
     CodeExposed
 }
 
-priv fn handle_sync_client(s: SyncServer, client: std.os.Fd) -> SyncOutcome needs { std.sys.Net } {
-    let req = std.bytes.Bytes.with_capacity(512)
-    let n = (try std.sys.Net.recv_upto(client, mut req, 4096)).ok() ?? 0
-    if n == 0 { return .Fine }
-    let text = req.to_str() ?? ""
+priv fn handle_sync_client(s: SyncServer, client: std.os.Fd) -> SyncOutcome needs { std.sys.Net, std.sys.Clock } {
+    let .Some(text) = read_sync_request(s, client) else { return .Fine }
     let parts = (text.lines().get_cloned(0) ?? "").trim().split(" ")
     if parts.len() < 2 {
-        send_sync_resp(client, "400 Bad Request", "text/plain", "Bad Request")
+        send_sync_resp(s, client, "400 Bad Request", "text/plain", "Bad Request")
         return .Fine
     }
     let path = parts[1]
     // Versions before encrypted sync asked for the code in plain text. Anyone listening now knows it, so retire it.
     let up_path = ascii_upper_str(path)
     if up_path == "/${s.code}" || up_path == "/SYNC/${s.code}" {
-        send_sync_resp(client, "426 Upgrade Required", "text/plain", "Update BloodTV on your TV, then reopen the sync dialog on your Mac.")
+        send_sync_resp(s, client, "426 Upgrade Required", "text/plain", "Update BloodTV on your TV, then reopen the sync dialog on your Mac.")
         return .CodeExposed
     }
     if parts[0] != "GET" {
-        send_sync_resp(client, "405 Method Not Allowed", "text/plain", "Method Not Allowed")
+        send_sync_resp(s, client, "405 Method Not Allowed", "text/plain", "Method Not Allowed")
         return .Fine
     }
     if path == "/key" {
-        send_sync_resp(client, "200 OK", "text/plain", bloodtv.core.sync_public_key(s.secret) ?? "")
+        send_sync_resp(s, client, "200 OK", "text/plain", bloodtv.core.sync_public_key(s.secret) ?? "")
         return .Fine
     }
     // Reachable by anyone on the LAN: never include the code, which unlocks playlist credentials.
     if path == "/" {
-        send_sync_resp(client, "200 OK", "text/html; charset=utf-8", LANDING_HTML)
+        send_sync_resp(s, client, "200 OK", "text/html; charset=utf-8", LANDING_HTML)
         return .Fine
     }
     match bloodtv.core.answer_sync_request(s.secret, s.code, path, s.payload_json) {
         .Sealed(sealed) => {
-            send_sync_bytes(client, "200 OK", "application/octet-stream", sealed)
+            send_sync_bytes(s, client, "200 OK", "application/octet-stream", sealed)
             .Fine
         }
         .WrongCode => {
-            send_sync_resp(client, "403 Forbidden", "text/plain", "Wrong pairing code")
+            send_sync_resp(s, client, "403 Forbidden", "text/plain", "Wrong pairing code")
             .WrongCode
         }
         .NotPull => {
-            send_sync_resp(client, "404 Not Found", "text/plain", "Not Found")
+            send_sync_resp(s, client, "404 Not Found", "text/plain", "Not Found")
             .Fine
         }
     }
 }
 
-priv fn send_sync_resp(client: std.os.Fd, status: str, content_type: str, body: str) needs { std.sys.Net } {
-    send_sync_bytes(client, status, content_type, std.bytes.of_str(body))
+/// The request's headers, or `.None` when no whole request line comes in time or the server is stopping.
+priv fn read_sync_request(s: SyncServer, client: std.os.Fd) -> Option<str> needs { std.sys.Net, std.sys.Clock } {
+    let req = std.bytes.Bytes.with_capacity(512)
+    let timer = std.time.Timer.start()
+    while !s.is_stopping() && timer.elapsed_ms() < REQUEST_MS && req.len() < MAX_REQUEST && !holds(req, b"\r\n\r\n") {
+        match (try std.sys.Net.recv_upto(client, mut req, MAX_REQUEST - req.len())) {
+            .Ok(0) => break
+            .Ok(_) => {}
+            .Err(why) if why.kind is .WouldBlock => std.time.sleep(std.time.millis(5))
+            .Err(_) => break
+        }
+    }
+    if s.is_stopping() || !holds(req, b"\n") { return .None }
+    .Some(req.to_str() ?? "")
 }
 
-priv fn send_sync_bytes(client: std.os.Fd, status: str, content_type: str, body: [u8]) needs { std.sys.Net } {
-    let hdr = "HTTP/1.1 ${status}\r\nContent-Type: ${content_type}\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-    let _ = try std.sys.Net.send(client, std.bytes.of_str(hdr))
-    if body.len() > 0 {
-        let _ = try std.sys.Net.send(client, body)
+priv fn holds(buf: std.bytes.Bytes, needle: [u8]) -> bool {
+    std.bytes.find(buf.view_of(), 0, buf.len(), needle) < buf.len()
+}
+
+priv fn send_sync_resp(s: SyncServer, client: std.os.Fd, status: str, content_type: str, body: str) needs { std.sys.Net, std.sys.Clock } {
+    send_sync_bytes(s, client, status, content_type, std.bytes.of_str(body))
+}
+
+priv fn send_sync_bytes(s: SyncServer, client: std.os.Fd, status: str, content_type: str, body: [u8]) needs { std.sys.Net, std.sys.Clock } {
+    let out = std.bytes.Bytes.with_capacity(body.len() + 256)
+    out.push_str("HTTP/1.1 ${status}\r\nContent-Type: ${content_type}\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+    out.push_bytes(body)
+    let at: u64 = 0
+    let timer = std.time.Timer.start()
+    while at < out.len() && !s.is_stopping() && timer.elapsed_ms() < REPLY_MS {
+        match (try std.sys.Net.send_from(client, out, at)) {
+            .Ok(n) => at += n
+            .Err(why) if why.kind is .WouldBlock => std.time.sleep(std.time.millis(5))
+            .Err(_) => break
+        }
     }
 }
 

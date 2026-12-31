@@ -72,7 +72,11 @@ pub fn merge_backup(mut lib: Library, bundle: BackupBundle, replace: bool) -> u6
         }
     }
 
-    for r in bundle.resume_positions {
+    // Each one set goes to the front, so start from the oldest to keep the newest first.
+    let i = bundle.resume_positions.len()
+    while i > 0 {
+        i -= 1
+        let r = bundle.resume_positions[i]
         if !r.url.is_empty() && r.position_secs >= 5.0 {
             lib.set_resume_position(r.url, r.position_secs, r.duration_secs)
         }

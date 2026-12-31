@@ -17,38 +17,68 @@ pub fn XtreamConfig.base_url(cfg: XtreamConfig) -> str {
     s
 }
 
+/// Escapes a user name or password for a URL, leaving alone every character that already worked unescaped: favorites
+/// and resume positions are stored by stream URL. A valid `%XX` stays too, since people typed those in to get a login
+/// with special characters through before this escaped them.
+priv fn escape_login(x: str, set: std.enc.PercentSet) -> str {
+    let b: [u8] = x
+    let out = ""
+    let from: u64 = 0
+    for i in 0..b.len() {
+        if b[i] == '%' && i + 2 < b.len() && std.text.is_ascii_hexdigit(b[i + 1]) && std.text.is_ascii_hexdigit(b[i + 2]) {
+            std.enc.push_percent(mut out, x[from..i], set)
+            out.push(x[i..(i + 3)])
+            from = i + 3
+        }
+    }
+    std.enc.push_percent(mut out, x[from..], set)
+    out
+}
+
+/// `username=…&password=…`
+priv fn XtreamConfig.login_query(cfg: XtreamConfig) -> str {
+    "username=${escape_login(cfg.username, .Query)}&password=${escape_login(cfg.password, .Query)}"
+}
+
+/// `user/password`, each kept to one path segment.
+priv fn XtreamConfig.login_path(cfg: XtreamConfig) -> str {
+    let user = escape_login(cfg.username, .Path).replace("/", "%2F")
+    let pass = escape_login(cfg.password, .Path).replace("/", "%2F")
+    "${user}/${pass}"
+}
+
 /// Builds a `player_api.php` endpoint URL for the given action (e.g. `get_live_streams`, `get_vod_streams`).
 pub fn XtreamConfig.api_url(cfg: XtreamConfig, action: str) -> str {
     let base = cfg.base_url()
     if action.is_empty() {
-        "${base}/player_api.php?username=${cfg.username}&password=${cfg.password}"
+        "${base}/player_api.php?${cfg.login_query()}"
     } else {
-        "${base}/player_api.php?username=${cfg.username}&password=${cfg.password}&action=${action}"
+        "${base}/player_api.php?${cfg.login_query()}&action=${action}"
     }
 }
 
 /// Builds the provider's XMLTV EPG URL (`xmltv.php`).
 pub fn XtreamConfig.epg_url(cfg: XtreamConfig) -> str {
-    "${cfg.base_url()}/xmltv.php?username=${cfg.username}&password=${cfg.password}"
+    "${cfg.base_url()}/xmltv.php?${cfg.login_query()}"
 }
 
 /// Builds a live stream playback URL (MPEG-TS `.ts`).
 pub fn XtreamConfig.live_stream_url(cfg: XtreamConfig, stream_id: str) -> str {
-    "${cfg.base_url()}/live/${cfg.username}/${cfg.password}/${stream_id}.ts"
+    "${cfg.base_url()}/live/${cfg.login_path()}/${stream_id}.ts"
 }
 
 /// Builds a VOD movie playback URL with the provider's container extension (defaults to `mp4`).
 pub fn XtreamConfig.vod_stream_url(cfg: XtreamConfig, stream_id: str, ext: str) -> str {
     let clean_ext = ext.trim()
     let use_ext = if clean_ext.is_empty() { "mp4" } else { clean_ext }
-    "${cfg.base_url()}/movie/${cfg.username}/${cfg.password}/${stream_id}.${use_ext}"
+    "${cfg.base_url()}/movie/${cfg.login_path()}/${stream_id}.${use_ext}"
 }
 
 /// Builds a Series episode playback URL with the provider's container extension (defaults to `mp4`).
 pub fn XtreamConfig.series_stream_url(cfg: XtreamConfig, episode_id: str, ext: str) -> str {
     let clean_ext = ext.trim()
     let use_ext = if clean_ext.is_empty() { "mp4" } else { clean_ext }
-    "${cfg.base_url()}/series/${cfg.username}/${cfg.password}/${episode_id}.${use_ext}"
+    "${cfg.base_url()}/series/${cfg.login_path()}/${episode_id}.${use_ext}"
 }
 
 /// Builds a `get_series_info` endpoint URL for a specific series ID.

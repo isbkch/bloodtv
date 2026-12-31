@@ -2,15 +2,18 @@ package com.bloodtv.tv
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -26,6 +29,18 @@ import javax.net.ssl.SSLException
 private class HttpStatusException(val code: Int) : Exception("HTTP $code")
 
 const val SYNC_ADDRESS_EXAMPLE = "192.168.1.42:54321/A7K9M2"
+
+/**
+ * Escapes a login for a query. Like `escape_login` in `core/xtream.blood`, it keeps a `%XX` that was typed in
+ * already escaped.
+ */
+private fun escapeLogin(value: String): String =
+    Uri.encode(value.replace(Regex("%(?![0-9A-Fa-f]{2})"), "%25"), "%")
+
+private fun loginQuery(src: SavedSource): String =
+    "username=${escapeLogin(src.username)}&password=${escapeLogin(src.password)}"
+
+private const val MAX_RESUME_POSITIONS = 200
 
 private fun explain(err: Throwable): UiText = when (err) {
     is UiException -> err.text
@@ -81,6 +96,13 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(BloodTvUiState())
     val state: StateFlow<BloodTvUiState> = _state.asStateFlow()
 
+    // The latest load of each kind. Starting another cancels it, and since results are applied on the main thread,
+    // a cancelled load can no longer apply its own.
+    private var sourceJob: Job? = null
+    private var epgJob: Job? = null
+    private var seriesJob: Job? = null
+    private var filterJob: Job? = null
+
     init {
         val ver = runCatching { NativeCore.version() }.getOrDefault("0.8.2")
         val savedFavs = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
@@ -111,13 +133,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectSection(section: NavSection, group: String = "") {
-        _state.update {
-            it.copy(
-                section = section,
-                selectedGroup = group,
-                activeSeries = if (section == NavSection.SERIES) it.activeSeries else null,
-            )
-        }
+        if (section != NavSection.SERIES) closeSeries()
+        _state.update { it.copy(section = section, selectedGroup = group) }
         recomputeFilter()
     }
 
@@ -136,10 +153,11 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 status = UiText.of(R.string.loading, item.name),
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = runCatching {
+        seriesJob?.cancel()
+        seriesJob = viewModelScope.launch {
+            val res = inBackground {
                 val base = src.location.trimEnd('/')
-                val auth = "username=${src.username}&password=${src.password}"
+                val auth = loginQuery(src)
                 val raw = httpGetBytes("$base/player_api.php?$auth&action=get_series_info&series_id=${item.seriesId}")
                     .decodeToString()
                 NativeCore.parseXtreamSeriesInfo(base, src.username, src.password, item.seriesId, raw)
@@ -165,6 +183,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeSeries() {
+        seriesJob?.cancel()
         _state.update { it.copy(activeSeries = null, loadingSeriesInfo = false) }
     }
 
@@ -180,11 +199,9 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val finished = durationMs > 30_000L && positionMs.toDouble() / durationMs.toDouble() >= 0.95
         _state.update { s ->
             val next = s.resumePositionsMs.toMutableMap()
-            if (positionMs < 5_000L || finished) {
-                next.remove(url)
-            } else {
-                next[url] = positionMs
-            }
+            // Removed first, so that it goes back in at the end, as the newest.
+            next.remove(url)
+            if (positionMs >= 5_000L && !finished) next[url] = positionMs
             persistResumePositions(next)
             s.copy(resumePositionsMs = next)
         }
@@ -221,8 +238,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         }
         val (base, code) = address
         _state.update { it.copy(showSyncDialog = false, loading = true, status = UiText.of(R.string.syncing, base)) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = runCatching {
+        viewModelScope.launch {
+            val res = inBackground {
                 val serverKey = try {
                     httpGetBytes("$base/key").toString(Charsets.UTF_8)
                 } catch (e: HttpStatusException) {
@@ -256,8 +273,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val clean = rawJson.trim()
         if (clean.isEmpty()) return
         _state.update { it.copy(showSyncDialog = false, loading = true, status = UiText.of(R.string.importing)) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val bundle = NativeCore.parseBackup(clean.toByteArray(Charsets.UTF_8))
+        viewModelScope.launch {
+            val bundle = withContext(Dispatchers.IO) { NativeCore.parseBackup(clean.toByteArray(Charsets.UTF_8)) }
             if (bundle == null) {
                 _state.update { it.copy(loading = false, status = UiText.of(R.string.bad_backup)) }
             } else {
@@ -282,7 +299,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val favArr = JSONArray()
         for (f in s.favorites) favArr.put(f)
         val resArr = JSONArray()
-        for ((u, ms) in s.resumePositionsMs) {
+        // Backups list the newest first.
+        for ((u, ms) in s.resumePositionsMs.entries.reversed()) {
             resArr.put(JSONObject().apply {
                 put("url", u)
                 put("position_secs", ms.toDouble() / 1000.0)
@@ -313,7 +331,10 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putStringSet("favorites", mergedFavs).apply()
 
         val mergedResumes = _state.value.resumePositionsMs.toMutableMap()
-        mergedResumes.putAll(bundle.resumePositionsMs)
+        for ((url, ms) in bundle.resumePositionsMs.entries.reversed()) {
+            mergedResumes.remove(url)
+            mergedResumes[url] = ms
+        }
         persistResumePositions(mergedResumes)
 
         val nextEpg = bundle.epgUrl.ifBlank { _state.value.epgUrl }
@@ -424,12 +445,18 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         if (nextActive in current.indices) {
             loadSource(nextActive)
         } else {
+            sourceJob?.cancel()
+            epgJob?.cancel()
+            filterJob?.cancel()
+            closeSeries()
             val sample = NativeCore.sampleChannels()
             _state.update {
                 it.copy(
                     channels = sample.channels,
                     groups = sample.groups,
                     visibleIndices = sample.channels.indices.toList(),
+                    series = emptyList(),
+                    loading = false,
                     status = UiText.of(R.string.switched_to_samples),
                 )
             }
@@ -439,6 +466,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun loadSource(index: Int) {
         val src = _state.value.sources.getOrNull(index) ?: return
         prefs.edit().putInt("active_source", index).apply()
+        closeSeries()
         _state.update {
             it.copy(
                 activeSourceIndex = index,
@@ -446,11 +474,12 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 status = UiText.of(R.string.loading, src.name),
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = runCatching {
+        sourceJob?.cancel()
+        sourceJob = viewModelScope.launch {
+            val result = inBackground {
                 if (src.isXtream) {
                     val base = src.location.trimEnd('/')
-                    val auth = "username=${src.username}&password=${src.password}"
+                    val auth = loginQuery(src)
                     val liveCats = httpGetBytes("$base/player_api.php?$auth&action=get_live_categories")
                         .decodeToString()
                     val liveStreams = httpGetBytes("$base/player_api.php?$auth&action=get_live_streams")
@@ -520,8 +549,9 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         if (clean.isEmpty()) return
         prefs.edit().putString("epg_url", clean).apply()
         _state.update { it.copy(epgUrl = clean, showEpgDialog = false, status = UiText.of(R.string.fetching_epg)) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = runCatching {
+        epgJob?.cancel()
+        epgJob = viewModelScope.launch {
+            val res = inBackground {
                 val bytes = httpGetBytes(clean)
                 val ids = _state.value.channels.map { it.epgKey() }.filter { it.isNotEmpty() }.distinct()
                 val nowUnix = System.currentTimeMillis() / 1000L
@@ -540,6 +570,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun <T> inBackground(work: () -> T): Result<T> = withContext(Dispatchers.IO) { runCatching(work) }
+
     private fun recomputeFilter() {
         val s = _state.value
         val channels = s.channels
@@ -550,18 +582,21 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val query = s.query
         val favs = s.favorites
 
-        viewModelScope.launch(Dispatchers.Default) {
+        filterJob?.cancel()
+        filterJob = viewModelScope.launch {
             val idxs = if (query.isBlank() && !onlyFavs && !onlyVod && group.isEmpty()) {
                 channels.indices.toList()
             } else {
-                NativeCore.filterChannels(
-                    channels = channels,
-                    group = group,
-                    onlyFavorites = onlyFavs,
-                    onlyVod = onlyVod,
-                    favorites = favs,
-                    query = query,
-                )
+                withContext(Dispatchers.Default) {
+                    NativeCore.filterChannels(
+                        channels = channels,
+                        group = group,
+                        onlyFavorites = onlyFavs,
+                        onlyVod = onlyVod,
+                        favorites = favs,
+                        query = query,
+                    )
+                }
             }
             _state.update { it.copy(visibleIndices = idxs) }
         }
@@ -633,7 +668,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun persistResumePositions(map: Map<String, Long>) {
         val obj = JSONObject()
-        for ((k, v) in map.entries.take(200)) {
+        // New positions are added at the end, so the last ones are the newest.
+        for ((k, v) in map.entries.toList().takeLast(MAX_RESUME_POSITIONS)) {
             obj.put(k, v)
         }
         prefs.edit().putString("resume_positions_json", obj.toString()).apply()

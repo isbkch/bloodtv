@@ -275,6 +275,22 @@ test "MPEG-TS HEVC keyframe detection, PTS wrap-around, fallback max_seg_bytes c
     assert cuts >= 1
 }
 
+test "parse_m3u takes bare lists of addresses, but not a provider's error page" {
+    for page in [
+        "<!DOCTYPE html>\n<html>\n<a href=\"http://h/renew.php\">Account expired</a>\n</html>"
+        "\n  {\"error\":1,\n\"url\":\"http://h/1.ts\"}"
+        "Forbidden", "[]", "Access denied. Contact support.", "HTTP/1.1 403 Forbidden", "See http://h/help"
+    ] {
+        assert parse_m3u(page).is_empty()
+    }
+    let bare = parse_m3u("http://h/1\nrtmp://h/a b\nudp://@239.0.0.1:1234\nlive/2.ts\nMy Films/film one.mp4\nlive/3\nfilm.mp4?t=a.b c\n")
+    assert bare.len() == 7
+    assert bare[4].url == "My Films/film one.mp4" && bare[4].name == "film one.mp4"
+    // After #EXTINF any line is the address, and a stray line costs nothing but itself.
+    let named = parse_m3u("#EXTINF:-1,One\nstream1\nUnavailable\n#EXTINF:-1,Two\nhttp://h/2.ts\n")
+    assert named.len() == 2 && named[0].url == "stream1" && named[1].name == "Two"
+}
+
 test "parse_m3u_epg_url extracts url-tvg and x-tvg-url from EXTM3U header" {
     assert parse_m3u_epg_url("#EXTM3U url-tvg=\"https://epg.example/a.xml.gz,https://epg.example/b.xml\"\n") == .Some("https://epg.example/a.xml.gz")
     assert parse_m3u_epg_url("#EXTM3U x-tvg-url=https://epg.example/g.xml\n") == .Some("https://epg.example/g.xml")
@@ -288,6 +304,14 @@ test "XMLTV EPG parser handles timestamps, timezones, CDATA, gzip fallback, and 
     assert t_start is .Some(s1) && t_tz is .Some(s2) && s1 == s2
     assert parse_xmltv_time("short") is .None
     assert parse_xmltv_time("20261399999999") is .None
+    assert parse_xmltv_time("20261227160000+0000") == t_start && parse_xmltv_time("20261227160000 UTC") == t_start
+    // Text that isn't ASCII, in the date and in the zone
+    assert parse_xmltv_time("222222é2222222") is .None
+    assert parse_xmltv_time("2026122716000é") is .None
+    assert parse_xmltv_time("20261227160000 +é00é") == t_start
+    assert parse_xmltv_time("20261227160000 -0é0") == t_start
+    let odd = "<tv><programme start=\"2026010é000000\" stop=\"20260101010000\" channel=\"a\"><title>x</title></programme></tv>"
+    assert parse_xmltv(std.bytes.of_str(odd)).total_programs <= 1
 
     let xml_doc = """
 <?xml version="1.0" encoding="UTF-8"?>
@@ -332,6 +356,17 @@ test "Xtream Codes URL builders and Live/VOD JSON decoders" {
     assert cfg.live_stream_url("42") == "http://provider.example:8080/live/alice/secret/42.ts"
     assert cfg.vod_stream_url("99", "") == "http://provider.example:8080/movie/alice/secret/99.mp4"
     assert cfg.vod_stream_url("99", "mkv") == "http://provider.example:8080/movie/alice/secret/99.mkv"
+
+    // Characters that would end the value are escaped; the others keep the URL that favorites are stored under.
+    let odd = XtreamConfig { server: "http://h:80", username: "me@x.com", password: "a&b#c+d%e/f?g=h é" }
+    assert odd.api_url("x") == "http://h:80/player_api.php?username=me@x.com&password=a%26b%23c%2Bd%25e/f?g%3Dh%20%C3%A9&action=x"
+    assert odd.epg_url() == "http://h:80/xmltv.php?username=me@x.com&password=a%26b%23c%2Bd%25e/f?g%3Dh%20%C3%A9"
+    assert odd.live_stream_url("7") == "http://h:80/live/me@x.com/a&b%23c+d%25e%2Ff%3Fg=h%20%C3%A9/7.ts"
+    assert odd.series_stream_url("7", "") == "http://h:80/series/me@x.com/a&b%23c+d%25e%2Ff%3Fg=h%20%C3%A9/7.mp4"
+    // A login typed in already escaped isn't escaped twice.
+    let typed = XtreamConfig { server: "http://h:80", username: "u%40x", password: "p%26%2fq%" }
+    assert typed.live_stream_url("7") == "http://h:80/live/u%40x/p%26%2fq%25/7.ts"
+    assert typed.series_info_url("5") == "http://h:80/player_api.php?username=u%40x&password=p%26%2fq%25&action=get_series_info&series_id=5"
 
     let cats = parse_xtream_categories("[{\"category_id\":\"10\",\"category_name\":\"Sports\"},{\"category_id\":20,\"category_name\":\"Sci-Fi\"}]")
     assert cats.get_cloned("10") == .Some("Sports")
@@ -381,6 +416,10 @@ test "Xtream Codes URL builders and Live/VOD JSON decoders" {
     assert lib.resume_position(ep_ch.url) == 0.0 // >= 95% auto-cleared
 }
 
+priv fn resume_at(url: str) -> ResumeEntry {
+    ResumeEntry { url: url.clone(), position_secs: 60.0, duration_secs: 3600.0 }
+}
+
 test "JSON backup export/parse/merge and pure-Blood QR encoder (Versions 1-4)" {
     let lib = Library {
         playlists: [
@@ -407,6 +446,13 @@ test "JSON backup export/parse/merge and pure-Blood QR encoder (Versions 1-4)" {
     assert dst.playlists.len() == 2 && dst.favorites.len() == 1 && dst.epg_url == "https://epg.example/guide.xml"
     assert dst.resume_position("http://tv.example/m.mp4") == 120.0
     assert merge_backup(mut dst, bundle, true) == 2
+
+    // Resume positions keep their order, newest first, ahead of the ones already there.
+    let watched = Library { resume_positions: [resume_at("new"), resume_at("mid"), resume_at("old")] }
+    let .Some(saved) = parse_backup_json(export_backup_json(watched, 1, false)) else { assert false; return }
+    let other = Library { resume_positions: [resume_at("here")] }
+    let _ = merge_backup(mut other, saved, false)
+    assert other.resume_positions == [resume_at("new"), resume_at("mid"), resume_at("old"), resume_at("here")]
 
     // Pure-Blood QR encoder across versions 1..4 + oversize rejection
     let .Some(q1) = encode_qr("http://1.2.3.4/AB") else { assert false; return }
