@@ -14,6 +14,16 @@ priv fn test_cfg(dir: str, name: str) -> MpvConfig {
     MpvConfig { headless: true, socket_path: std.path.join(dir, name) }
 }
 
+/// mpv's process id, which arrives as an event some time after `open`. 0 if it doesn't within 5 seconds.
+priv fn wait_for_pid(mut p: MpvPlayer) -> u64 needs { std.sys.Host } {
+    for _ in 0..250u64 {
+        p.tend()
+        if p.pid() != 0 { break }
+        std.time.sleep(std.time.millis(20))
+    }
+    p.pid()
+}
+
 /// Tends `p` until its state matches `want` (by variant), for at most `ms` milliseconds.
 priv fn wait_for(mut p: MpvPlayer, want: str, ms: u64) -> bool needs { std.sys.Host } {
     let steps = ms / 20
@@ -118,15 +128,13 @@ test "rapid zapping keeps one mpv process and plays the last source" {
         for i in 0..sizes.len() {
             let url = "av://lavfi:testsrc=size=${sizes[i]}:duration=30"
             if move MpvPlayer.open(url, "", "", 1.0, false, cfg) is .Ok(p) {
-                p.tend()
+                pids.push(wait_for_pid(mut p))
                 if i + 1 == sizes.len() {
                     assert wait_for(mut p, "Playing", 5000)
                     assert p.current_path() == url
                     last = url
-                    pids.push(p.pid())
                     p.quit()
                 } else {
-                    pids.push(p.pid())
                     p.close()
                 }
             } else {
@@ -134,7 +142,7 @@ test "rapid zapping keeps one mpv process and plays the last source" {
             }
         }
         assert !last.is_empty()
-        assert pids.len() == 5
+        assert pids.len() == 5 && pids[0] != 0
         for id in pids { assert id == pids[0] }
     }
 }
