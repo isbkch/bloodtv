@@ -60,6 +60,8 @@
     <string name="playlist_name">Oynatma Listesi Adı (isteğe bağlı)</string>
     <string name="m3u_url">M3U / M3U8 adresi</string>
     <string name="epg_url">XMLTV EPG adresi (isteğe bağlı)</string>
+    <string name="choose_file">Dosya seç (USB veya depolama)</string>
+    <string name="file_help">USB\'deki bir listeyi kullanmak için onu bir dosya yöneticisinde açıp BloodTV\'yi seçin.</string>
     <string name="server_url">Sunucu adresi (http://host:port)</string>
     <string name="username">Kullanıcı adı</string>
     <string name="password">Parola</string>
@@ -111,4 +113,7 @@
     <string name="error_network">ağ hatası</string>
     <string name="error_address">geçerli bir adres değil (http:// veya https:// ile başlamalı)</string>
     <string name="error_reply">sunucudan beklenmeyen yanıt</string>
+    <string name="error_file">dosya okunamadı</string>
+    <string name="error_file_size">dosya bir liste için çok büyük</string>
+    <string name="error_no_channels">bu dosyada kanal yok</string>
 </resources>

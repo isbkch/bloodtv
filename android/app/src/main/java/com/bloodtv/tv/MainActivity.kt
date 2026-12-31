@@ -1,13 +1,18 @@
 package com.bloodtv.tv
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -77,6 +81,8 @@ internal val TextMuted = Color(0xFF94A3B8)
 internal val BorderSubtle = Color(0xFF232838)
 
 class MainActivity : ComponentActivity() {
+    private val vm: BloodTvViewModel by viewModels()
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLanguage.wrap(newBase))
     }
@@ -86,9 +92,23 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             BloodTvTheme {
-                BloodTvApp(onLanguageChanged = ::recreate)
+                BloodTvApp(onLanguageChanged = ::recreate, vm)
             }
         }
+        // Not again when the language changes or the system restores the app.
+        if (savedInstanceState == null) openFile(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFile(intent)
+    }
+
+    /** A playlist that a file manager opens with BloodTV. */
+    private fun openFile(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val uri = intent.data ?: return
+        if (uri.scheme == "content") vm.importPlaylistFile(uri)
     }
 }
 
@@ -118,7 +138,7 @@ private fun codeStyle(): TextStyle =
     LocalTextStyle.current.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left)
 
 @Composable
-private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = viewModel()) {
+private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel) {
     val state by vm.state.collectAsState()
     val screens = rememberSaveableStateHolder()
 
@@ -157,6 +177,7 @@ private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = vie
             AddSourceDialog(
                 onDismiss = { vm.openAddDialog(false) },
                 onAddM3u = { name, url, epg -> vm.addM3uSource(name, url, epg) },
+                onAddFile = { name, uri -> vm.importPlaylistFile(uri, name) },
                 onAddXtream = { name, server, user, pass ->
                     vm.addXtreamSource(name, server, user, pass)
                 },
@@ -1307,9 +1328,10 @@ private fun TvActionButton(
 }
 
 @Composable
-private fun AddSourceDialog(
+internal fun AddSourceDialog(
     onDismiss: () -> Unit,
     onAddM3u: (String, String, String) -> Unit,
+    onAddFile: (String, Uri) -> Unit,
     onAddXtream: (String, String, String, String) -> Unit,
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0 = M3U, 1 = Xtream
@@ -1319,6 +1341,11 @@ private fun AddSourceDialog(
     var xtServer by remember { mutableStateOf("") }
     var xtUser by remember { mutableStateOf("") }
     var xtPass by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val chooseFile = remember { LocalPlaylists.choose(context) }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.data?.let { onAddFile(name, it) }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1356,6 +1383,13 @@ private fun AddSourceDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (chooseFile != null) {
+                        TvActionButton(words(R.string.choose_file), false, Modifier.fillMaxWidth()) {
+                            chooser.launch(chooseFile)
+                        }
+                    } else {
+                        Text(words(R.string.file_help), color = TextMuted, fontSize = 12.sp)
+                    }
                 } else {
                     OutlinedTextField(
                         value = xtServer,

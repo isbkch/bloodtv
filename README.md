@@ -160,6 +160,8 @@ Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android
 adb install -r BloodTV-0.8.3-android-tv-arm64.apk
 ```
 
+To add a playlist from a USB drive or the device's storage, choose the file under **+ Source**, or open it in a file manager app and pick BloodTV. Many TVs only offer the second way. BloodTV keeps its own copy, so the drive can be removed.
+
 To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 21):
 
 ```sh
@@ -316,7 +318,7 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 - [ ] **macOS `AudioToolbox` audio fallback** for MPEG-TS feeds using `MP2` / `AC3` / `DTS` (keeping zero external dylibs)
 - [x] **MPEG-TS 33-bit PTS wrap-around & backoff reconnects** for 24/7 live streams (Mac and Android TV)
 - [x] **Android TV in-player Quick Channel Zap mini-guide** and emulator/device UI tests
-- [ ] **Android TV local `.m3u` import** from USB or storage
+- [x] **Android TV local `.m3u` import** from USB or storage
 - [x] **macOS AirPlay (`AVRoutePickerView`)**
 - [ ] Drag-and-drop `.m3u` window support
 
