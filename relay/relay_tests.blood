@@ -488,6 +488,67 @@ test "SyncServer stops after ten wrong codes, and at once when a client sends th
     }
 }
 
+/// Connects, sends `text` and leaves the socket open, as a raw descriptor for `close_raw`.
+priv fn hold_client(port: u16, text: str) -> i32 needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None)?
+    if !text.is_empty() { let _ = try std.sys.Net.send(fd, std.bytes.of_str(text)) }
+    std.os.into_raw(move fd)
+}
+
+priv fn close_raw(raw: i32) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(std.os.from_raw(raw))
+}
+
+test "SyncServer answers the TV while another client sends nothing, and stops at once" {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let held: Vec<i32> = []
+        let stopping = std.time.Timer.start()
+        // Larger than the socket buffers, so a client that doesn't read holds the reply up.
+        with_sync_server("x".repeat(16_000_000)) { srv =>
+            for text in ["", "GET /k"] { held.push((try hold_client(srv.port, text)).ok() ?? -1) }
+            let timer = std.time.Timer.start()
+            assert http_get_raw(srv.port, "GET", "/key").starts_with("HTTP/1.1 200")
+            assert timer.elapsed_ms() < 4000
+
+            let secret = Vec.filled<u8>(32, 0x22)
+            let server_key = std.text.from_utf8_lossy(http_get_body(srv.port, "/key"))
+            let path = bloodtv.core.sync_request_path(secret, server_key, srv.code) ?? ""
+            assert http_get_body(srv.port, path).len() > 16_000_000
+            // This one asks for the backup and never reads it.
+            held.push((try hold_client(srv.port, "GET ${path} HTTP/1.1\r\n\r\n")).ok() ?? -1)
+            std.time.sleep(std.time.millis(500))
+            stopping = std.time.Timer.start()
+        }?
+        assert stopping.elapsed_ms() < 3000
+        let timer = std.time.Timer.start()
+        with_sync_server("{}") { srv =>
+            held.push((try hold_client(srv.port, "")).ok() ?? -1)
+            std.time.sleep(std.time.millis(50))
+        }?
+        assert timer.elapsed_ms() < 700
+        for raw in held {
+            assert raw >= 0
+            close_raw(raw)
+        }
+    }
+}
+
+test "SyncServer reads a request that arrives in two pieces" {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        with_sync_server("{}") { srv =>
+            let raw = (try hold_client(srv.port, "GET /k")).ok() ?? -1
+            assert raw >= 0
+            std.time.sleep(std.time.millis(100))
+            let fd = std.os.from_raw(raw)
+            let _ = try std.sys.Net.send(fd, std.bytes.of_str("ey HTTP/1.1\r\n\r\n"))
+            let reply = std.bytes.Bytes.new()
+            let _ = try std.sys.Net.recv_upto(fd, mut reply, 4096)
+            std.sys.Net.close_quiet(move fd)
+            assert (reply.to_str() ?? "").starts_with("HTTP/1.1 200")
+        }?
+    }
+}
+
 test "switching channels isolates stale generations from the new stream's bytes, segments, and playlist" {
     provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock } {
         let (relay, listener) = Relay.open()?
