@@ -720,7 +720,14 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     a.hear(.SelectFilter(.All))
     a.hear(.CycleAudio)
     a.hear(.CycleSubtitle)
-    a.set_series([bloodtv.core.SeriesItem { series_id: "12", name: "Show", group: "Drama" }])
+    let shown = bloodtv.core.PlaylistSource { name: "Xt", location: "http://ex", username: "u", password: "p", is_xtream: true }
+    let _ = a.library.add_playlist(shown)
+    let shown_key = bloodtv.playlist_cache_key(shown)
+    a.show_playlist(shown_key, "Xt", bloodtv.core.sample_channels(), [bloodtv.core.SeriesItem { series_id: "12", name: "Show", group: "Drama" }])
+    let _ = a.is_picked(shown_key)
+    let _ = a.takes_load(shown_key)
+    let _ = a.takes_load("gone")
+    let _ = a.takes_series(shown_key, "12")
     a.hear(.SelectFilter(.Series))
     a.hear(.OpenSeries(0))
     a.set_series_info(bloodtv.core.SeriesInfo {
@@ -813,7 +820,8 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let ckey = bloodtv.playlist_cache_key(csrc)
     let _ = bloodtv.load_playlist_cache(cache_db, ckey)
     let _ = bloodtv.save_playlist_cache(cache_db, ckey, "Cov", bloodtv.core.sample_channels().view_of(), "https://cov.example/epg.xml", 1_798_390_000)
-    let _ = bloodtv.load_playlist_cache(cache_db, ckey)
+    let _ = bloodtv.save_series_cache(cache_db, ckey, [bloodtv.core.SeriesItem { series_id: "12", name: "Show" }])
+    if bloodtv.load_playlist_cache(cache_db, ckey) is .Some(cached) { let _ = cached.is_stale(true, 1_798_390_000) }
     let _ = bloodtv.load_playlist_page(cache_db, ckey, "Movies", false, "Sintel", 10, 0)
     let _ = bloodtv.load_playlist_page(cache_db, ckey, "", true, "", 10, 0)
     let _ = bloodtv.load_group_counts_cache(cache_db, ckey)

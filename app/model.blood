@@ -188,6 +188,11 @@ pub struct App {
     pub active_playlist_name: str = SAMPLES_NAME
     /// The built-in test streams are showing, not one of the user's playlists.
     pub samples: bool = true
+    /// The user went back to the test streams, so a playlist still loading must not replace them.
+    pub samples_picked: bool = false
+    /// Cache key of the playlist whose channels and series are showing. It differs from the active playlist while
+    /// that one loads, or after it failed to.
+    pub shown_key: str = ""
     pub system_lang: Lang = .En
     pub language_dialog_open: bool = false
     pub epg: bloodtv.core.Epg = bloodtv.core.Epg.empty()
@@ -233,8 +238,10 @@ pub fn App.with_samples() -> App {
 }
 
 pub fn App.load_samples(mut a: App) {
+    let picked = a.samples_picked
     a.set_channels(SAMPLES_NAME, bloodtv.core.sample_channels())
     a.samples = true
+    a.samples_picked = picked
 }
 
 /// The language on screen: the user's choice, or the system's.
@@ -246,6 +253,12 @@ pub fn App.t(a: App, t: Text) -> str { t.say(a.lang()) }
 pub fn App.set_channels(mut a: App, title: str, move channels: Vec<bloodtv.core.Channel>) {
     a.active_playlist_name = title.clone()
     a.samples = false
+    a.samples_picked = false
+    a.shown_key = ""
+    // Series come with a playlist, so the last one's go with it.
+    a.series = []
+    a.active_series = .None
+    a.loading_series_info = false
     let vc: u64 = 0
     for ch in channels {
         if ch.is_vod { vc += 1 }
@@ -265,6 +278,34 @@ pub fn App.set_series(mut a: App, move items: Vec<bloodtv.core.SeriesItem>) {
     a.active_series = .None
     a.loading_series_info = false
     a.visible_series = bloodtv.core.filter_series(a.series.view_of(), a.search)
+}
+
+/// Puts a playlist from the cache or its provider on screen.
+pub fn App.show_playlist(mut a: App, key: str, title: str, move channels: Vec<bloodtv.core.Channel>, move series: Vec<bloodtv.core.SeriesItem>) {
+    a.set_channels(title, move channels)
+    a.set_series(move series)
+    a.shown_key = key.clone()
+}
+
+/// The playlist the user is on, unless they went back to the test streams.
+pub fn App.is_picked(a: App, key: str) -> bool {
+    let i = a.library.active_playlist
+    !a.samples_picked && i < a.library.playlists.len() && playlist_cache_key(a.library.playlists[i]) == key
+}
+
+/// Whether a finished playlist load is still wanted. The user may have picked or removed a playlist meanwhile.
+pub fn App.takes_load(mut a: App, key: str) -> bool {
+    if a.is_picked(key) { return true }
+    // The worker saved it after its playlist was removed; its addresses can hold a login.
+    if a.library.playlists.find_index({ p => playlist_cache_key(p) == key }) is .None {
+        a.pending.push(.DeletePlaylistCache(key.clone()))
+    }
+    false
+}
+
+/// Whether finished episodes belong to the series that is open.
+pub fn App.takes_series(a: App, key: str, series_id: str) -> bool {
+    a.shown_key == key && a.loading_series_info && a.active_series is .Some(s) && s.series_id == series_id
 }
 
 pub fn App.set_series_info(mut a: App, move info: bloodtv.core.SeriesInfo) {
@@ -378,6 +419,12 @@ pub fn App.set_update_stage(mut a: App, move stage: UpdateStage) {
 
 priv fn queue_playlist_load(mut a: App, p: bloodtv.core.PlaylistSource) {
     a.loading_playlist = true
+    queue_playlist_fetch(mut a, p)
+}
+
+/// Loads `p` from its provider without saying so, for a list that is already showing from the cache.
+priv fn queue_playlist_fetch(mut a: App, p: bloodtv.core.PlaylistSource) {
+    a.samples_picked = false
     if p.is_xtream {
         let cfg = bloodtv.core.XtreamConfig {
             server: p.location.clone()
@@ -704,6 +751,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             if idx < a.library.playlists.len() {
                 let p = a.library.playlists[idx].clone()
                 a.library.active_playlist = idx
+                a.samples_picked = false
                 a.pending.push(.LoadPlaylistCached(p))
                 a.pending.push(.SaveLibrary)
             }
@@ -720,10 +768,12 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             if idx < a.library.playlists.len() {
                 let removed_name = a.library.playlists[idx].name.clone()
                 let removed_key = playlist_cache_key(a.library.playlists[idx])
+                let was_active = idx == a.library.active_playlist
                 if a.library.remove_playlist(idx) {
-                    a.pending.push(.DeletePlaylistCache(removed_key))
+                    a.pending.push(.DeletePlaylistCache(removed_key.clone()))
                     a.pending.push(.SaveLibrary)
-                    if !a.samples && a.active_playlist_name == removed_name {
+                    if was_active { a.loading_playlist = false }
+                    if !a.samples_picked && (was_active || a.shown_key == removed_key) {
                         if !a.library.playlists.is_empty() {
                             let next_p = a.library.playlists[a.library.active_playlist].clone()
                             a.pending.push(.LoadPlaylistCached(next_p))
@@ -750,10 +800,8 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             }
         }
         .LoadSamplePlaylist => {
-            a.series = []
-            a.visible_series = []
-            a.active_series = .None
             a.load_samples()
+            a.samples_picked = true
             a.tell(.LoadedSamples)
         }
         .OpenSeries(vis_idx) => {
@@ -761,8 +809,10 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 let idx = a.visible_series[vis_idx]
                 if idx < a.series.len() {
                     let s = a.series[idx].clone()
-                    if a.library.active_playlist < a.library.playlists.len() && a.library.playlists[a.library.active_playlist].is_xtream {
-                        let p = a.library.playlists[a.library.active_playlist]
+                    // The login of the playlist on screen, which is not always the active one
+                    let owner = a.library.playlists.find_index({ p => p.is_xtream && playlist_cache_key(p) == a.shown_key })
+                    if owner is .Some(at) {
+                        let p = a.library.playlists[at]
                         let cfg = bloodtv.core.XtreamConfig {
                             server: p.location.clone()
                             username: p.username.clone()

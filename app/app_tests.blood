@@ -368,6 +368,7 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
     }]
     a.library.active_playlist = 0
     a.set_series([bloodtv.core.SeriesItem { series_id: "12", name: "Severance", group: "Drama", rating: "8.7" }])
+    a.shown_key = playlist_cache_key(a.library.playlists[0])
     a.hear(.SelectFilter(.Series))
     a.hear(.OpenSeries(0))
     assert a.loading_series_info
@@ -442,6 +443,12 @@ test "SQLite channel & EPG cache persists playlists, paged queries, group counts
         assert loaded.channels.len() == 4
         assert loaded.channels[0].user_agent == "UA" && loaded.channels[0].referrer == "Ref"
         assert loaded.channels[2].is_vod
+        // An Xtream playlist saved without its series is fetched again, however new it is.
+        assert loaded.series is .None && loaded.is_stale(true, 1_798_390_001) && !loaded.is_stale(false, 1_798_390_001)
+        assert save_series_cache(db_path, key, [bloodtv.core.SeriesItem { series_id: "12", name: "Severance" }])
+        let .Some(whole) = load_playlist_cache(db_path, key) else { assert false; return }
+        assert whole.series is .Some(list) && list.len() == 1 && list[0].name == "Severance"
+        assert !whole.is_stale(true, 1_798_390_001) && whole.is_stale(true, 1_798_390_000 + CACHE_STALE_SECS + 1)
 
         let groups = load_group_counts_cache(db_path, key)
         assert groups.len() == 3
@@ -480,6 +487,52 @@ test "SQLite channel & EPG cache persists playlists, paged queries, group counts
         assert load_playlist_cache(db_path, key) is .None
         assert delete_playlist_cache(db_path, key)
     }
+}
+
+test "a playlist that finishes loading late never replaces the one picked after it" {
+    let a = App.with_samples()
+    let first = bloodtv.core.PlaylistSource { name: "A", location: "http://a/x.m3u" }
+    let second = bloodtv.core.PlaylistSource { name: "B", location: "http://b/x.m3u" }
+    let _ = a.library.add_playlist(first)
+    let _ = a.library.add_playlist(second)
+    let key_a = playlist_cache_key(first)
+    let key_b = playlist_cache_key(second)
+    a.hear(.RefreshPlaylist(0))
+    a.hear(.SelectPlaylist(1))
+    assert !a.takes_load(key_a) && a.takes_load(key_b)
+
+    a.show_playlist(key_b, "B", bloodtv.core.sample_channels(), [bloodtv.core.SeriesItem { series_id: "1", name: "Show" }])
+    assert a.shown_key == key_b && a.series.len() == 1 && a.visible_series.len() == 1
+
+    // Test streams stay once picked, also when they are reloaded, and take the series of the last playlist away.
+    a.hear(.RefreshPlaylist(1))
+    a.hear(.LoadSamplePlaylist)
+    a.hear(.RefreshActive)
+    assert a.samples && !a.takes_load(key_b) && a.series.is_empty() && a.visible_series.is_empty()
+    a.hear(.SelectPlaylist(1))
+    assert a.takes_load(key_b)
+
+    // A removed playlist doesn't come back, and what its worker saved is deleted again.
+    a.hear(.RefreshPlaylist(1))
+    a.hear(.RemovePlaylist(1))
+    assert !a.loading_playlist
+    a.pending = []
+    assert !a.takes_load(key_b) && a.pending.len() == 1 && a.pending[0] is .DeletePlaylistCache(k) && k == key_b
+}
+
+test "episodes that arrive after their series was closed don't open it again" {
+    let a = App.with_samples()
+    let src = bloodtv.core.PlaylistSource { name: "X", location: "http://xt", username: "u", password: "p", is_xtream: true }
+    let _ = a.library.add_playlist(src)
+    let key = playlist_cache_key(src)
+    a.show_playlist(key, "X", [], [bloodtv.core.SeriesItem { series_id: "1", name: "One" }, bloodtv.core.SeriesItem { series_id: "2", name: "Two" }])
+    a.hear(.SelectFilter(.Series))
+    a.hear(.OpenSeries(0))
+    assert a.takes_series(key, "1") && !a.takes_series(key, "2") && !a.takes_series("other", "1")
+    a.hear(.CloseSeries)
+    assert !a.takes_series(key, "1")
+    a.hear(.OpenSeries(1))
+    assert !a.takes_series(key, "1") && a.takes_series(key, "2")
 }
 
 test "update dialog, background checks, install, and relaunch transitions" {

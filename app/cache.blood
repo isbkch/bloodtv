@@ -17,6 +17,13 @@ pub struct CachedPlaylist {
     pub channels: Vec<bloodtv.core.Channel>
     pub epg_url: str
     pub updated_unix: i64
+    /// `.None` when the series weren't saved: by a version before 0.8.3, or because the provider failed to list them.
+    pub series: Option<Vec<bloodtv.core.SeriesItem>> = .None
+}
+
+/// Whether a cached playlist should be fetched again: it is old, or an Xtream one without its series.
+pub fn CachedPlaylist.is_stale(c: CachedPlaylist, is_xtream: bool, now_unix: i64) -> bool {
+    c.updated_unix <= 0 || now_unix - c.updated_unix > CACHE_STALE_SECS || (is_xtream && c.series is .None)
 }
 
 /// Computes a deterministic SQLite cache key for a playlist source.
@@ -49,6 +56,15 @@ pub fn save_playlist_cache(
     end_transaction(mut db, ok)
 }
 
+/// Saves the series of a playlist that `save_playlist_cache` has saved.
+pub fn save_series_cache(db_path: str, key: str, series: Vec<bloodtv.core.SeriesItem>) -> bool needs { std.sys.Fs } {
+    let .Some(db) = open_cache(db_path) else { return false }
+    defer db.close()
+    if !begin_save(mut db) { return false }
+    let ok = set_meta(mut db, "pl_series:${key}", std.json.encode(series))
+    end_transaction(mut db, ok)
+}
+
 /// Loads a cached playlist and all its channels from SQLite, or returns `.None` on cache miss.
 pub fn load_playlist_cache(db_path: str, key: str) -> Option<CachedPlaylist> needs { std.sys.Fs } {
     if !file_exists(db_path) { return .None }
@@ -64,7 +80,12 @@ pub fn load_playlist_cache(db_path: str, key: str) -> Option<CachedPlaylist> nee
     let upd_s = get_meta(mut db, "pl_updated:${key}") ?? "0"
     let updated_unix = (try std.num.parse_i64(upd_s)).ok() ?? 0
 
-    .Some(CachedPlaylist { title, channels, epg_url, updated_unix })
+    let series: Option<Vec<bloodtv.core.SeriesItem>> = match get_meta(mut db, "pl_series:${key}") {
+        .Some(json) => (try std.json.decode<Vec<bloodtv.core.SeriesItem>>(json)).ok()
+        .None => .None
+    }
+
+    .Some(CachedPlaylist { title, channels, epg_url, updated_unix, series })
 }
 
 /// Reads a single page of cached channels with optional group, VOD, and search filters.
@@ -130,6 +151,7 @@ pub fn delete_playlist_cache(db_path: str, key: str) -> bool needs { std.sys.Fs 
     let _ = del_meta(mut db, "pl_title:${key}")
     let _ = del_meta(mut db, "pl_epg:${key}")
     let _ = del_meta(mut db, "pl_updated:${key}")
+    let _ = del_meta(mut db, "pl_series:${key}")
     (try db.exec("COMMIT")) is .Ok(_)
 }
 

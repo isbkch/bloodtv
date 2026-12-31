@@ -269,6 +269,7 @@ pub enum Text {
 
     // Loading and playback errors
     PlaylistNotText
+    NotAPlaylist
     PlaylistFailed(bloodtv.sources.NetError)
     XtreamNotText
     XtreamFailed(bloodtv.sources.NetError)
@@ -641,6 +642,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .CannotReadBackup => pick(l, "Could not read backup file", "تعذّرت قراءة ملف النسخة الاحتياطية", "Yedek dosyası okunamadı")
 
         .PlaylistNotText => pick(l, "Playlist is not valid UTF-8", "قائمة التشغيل ليست نص UTF-8 صالحًا", "Oynatma listesi geçerli UTF-8 değil")
+        .NotAPlaylist => pick(l, "That address did not return a playlist", "لم يُرجع هذا العنوان قائمة تشغيل", "Bu adres bir oynatma listesi döndürmedi")
         .PlaylistFailed(e) => {
             let why = net_error(e, l)
             pick(l, "Failed to fetch playlist (${why})", "تعذّر جلب قائمة التشغيل (${why})", "Oynatma listesi alınamadı (${why})")

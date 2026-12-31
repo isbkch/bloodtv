@@ -7,13 +7,18 @@ pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.rel
 priv enum FetchJob {
     M3uUrl(str, str, str)
     Xtream(str, bloodtv.core.XtreamConfig, str)
-    SeriesInfo(bloodtv.core.XtreamConfig, str)
+    SeriesInfo(bloodtv.core.XtreamConfig, str, str)
 }
 
 priv struct FetchResult {
+    /// Cache key of the playlist this was fetched for.
+    key: str = ""
+    /// Set when this answers `SeriesInfo`.
+    series_id: str = ""
     title: str
     channels: Vec<bloodtv.core.Channel>
-    series: Vec<bloodtv.core.SeriesItem> = []
+    /// `.None` when the provider failed to list them.
+    series: Option<Vec<bloodtv.core.SeriesItem>> = .None
     epg_url: Option<str>
     error: Option<Text> = .None
     series_info: Option<bloodtv.core.SeriesInfo> = .None
@@ -76,8 +81,9 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
         let label = short_label(loc)
         a.loading_playlist = true
         if loc.starts_with("http://") || loc.starts_with("https://") {
-            let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: loc.clone(), is_file: false })
-            a.pending.push(.LoadUrl(label, loc.clone()))
+            let src = bloodtv.core.PlaylistSource { name: label, location: loc.clone(), is_file: false }
+            let _ = a.library.add_playlist(src)
+            queue_playlist_fetch(mut a, src)
         } else {
             let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: loc.clone(), is_file: true })
             a.pending.push(.LoadFile(label, loc.clone()))
@@ -89,19 +95,19 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
         match load_playlist_cache(cache_path, key) {
             .Some(cached) => {
                 let n = cached.channels.len()
-                let stale = cached.updated_unix <= 0 || (a.now_unix - cached.updated_unix) > CACHE_STALE_SECS
-                a.set_channels(cached.title, move cached.channels)
+                let stale = cached.is_stale(p.is_xtream, a.now_unix)
+                a.show_playlist(key, cached.title, move cached.channels, cached.series ?? [])
                 a.tell(.CachedChannels(n))
                 if !cached.epg_url.is_empty() && a.library.epg_url.is_empty() {
                     a.library.epg_url = cached.epg_url
                 }
                 if stale {
-                    queue_playlist_fetch_effect(mut a, p)
+                    queue_playlist_fetch(mut a, p)
                 }
             }
             .None => {
                 a.loading_playlist = true
-                queue_playlist_fetch_effect(mut a, p)
+                queue_playlist_fetch(mut a, p)
             }
         }
     }
@@ -277,20 +283,6 @@ priv fn send_relay(ch: std.sync.Channel<bloodtv.relay.Relay>, move r: bloodtv.re
     }
 }
 
-priv fn queue_playlist_fetch_effect(mut a: App, p: bloodtv.core.PlaylistSource) {
-    if p.is_xtream {
-        a.pending.push(.LoadXtream(p.name.clone(), bloodtv.core.XtreamConfig {
-            server: p.location.clone()
-            username: p.username.clone()
-            password: p.password.clone()
-        }))
-    } else if p.is_file {
-        a.pending.push(.LoadFile(p.name.clone(), p.location.clone()))
-    } else {
-        a.pending.push(.LoadUrl(p.name.clone(), p.location.clone()))
-    }
-}
-
 priv fn run_playlist_fetcher(
     jobs: Shared<Mutex<Vec<FetchJob>>>,
     inbox: Shared<Mutex<Vec<FetchResult>>>,
@@ -307,7 +299,7 @@ priv fn run_playlist_fetcher(
             continue
         }
         let now_unix = std.time.wall_ns() / 1_000_000_000
-        let item = match move job {
+        let item: FetchResult = match move job {
             .M3uUrl(title, url, cache_key) => {
                 let opts = bloodtv.sources.RequestOpts { max_bytes: 134_217_728, timeout_secs: 40.0 }
                 let res = try bloodtv.sources.fetch_url(url, opts, { => !stop.with({ c => c.load(.Acquire) }) })
@@ -316,27 +308,39 @@ priv fn run_playlist_fetcher(
                         .Ok(text) => {
                             let chs = bloodtv.core.parse_m3u(text)
                             let epg_u = bloodtv.core.parse_m3u_epg_url(text)
-                            let _ = save_playlist_cache(cache_path, cache_key, title, chs.view_of(), epg_u ?? "", now_unix)
+                            // An error page has no channels, and must not replace the ones saved earlier.
+                            let bad = chs.is_empty() && !text.contains("#EXTM3U")
+                            if !chs.is_empty() {
+                                let _ = save_playlist_cache(cache_path, cache_key, title, chs.view_of(), epg_u ?? "", now_unix)
+                            }
                             FetchResult {
+                                key: cache_key
                                 title: title.clone()
                                 channels: chs
                                 epg_url: epg_u
-                                error: .None
+                                error: if bad { .Some(.NotAPlaylist) } else { .None }
                             }
                         }
-                        .Err(_) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: .Some(.PlaylistNotText) }
+                        .Err(_) => FetchResult { key: cache_key, title: title.clone(), channels: [], epg_url: .None, error: .Some(.PlaylistNotText) }
                     }
-                    .Err(e) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: .Some(.PlaylistFailed(e)) }
+                    .Err(e) => FetchResult { key: cache_key, title: title.clone(), channels: [], epg_url: .None, error: .Some(.PlaylistFailed(e)) }
                 }
             }
             .Xtream(title, cfg, cache_key) => {
                 let res = fetch_xtream_source(title, cfg, stop)
                 if res.error is .None && !res.channels.is_empty() {
                     let _ = save_playlist_cache(cache_path, cache_key, res.title, res.channels.view_of(), res.epg_url ?? "", now_unix)
+                    if res.series is .Some(list) { let _ = save_series_cache(cache_path, cache_key, list) }
                 }
+                res.key = cache_key
                 res
             }
-            .SeriesInfo(cfg, sid) => fetch_xtream_series_info(cfg, sid, stop)
+            .SeriesInfo(cfg, sid, key) => {
+                let res = fetch_xtream_series_info(cfg, sid, stop)
+                res.key = key
+                res.series_id = sid
+                res
+            }
         }
         inbox.with_mutex { mut out => out.push(item) }
     }
@@ -388,12 +392,12 @@ priv fn fetch_xtream_source(
         }
         .Err(_) => Map.new()
     }
-    let series: Vec<bloodtv.core.SeriesItem> = match (try bloodtv.sources.fetch_url(cfg.api_url("get_series"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
+    let series: Option<Vec<bloodtv.core.SeriesItem>> = match (try bloodtv.sources.fetch_url(cfg.api_url("get_series"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
         .Ok(sr) => match (try std.text.from_utf8_slice(sr.body.view_of())) {
-            .Ok(st) => bloodtv.core.parse_xtream_series(st, series_cats)
-            .Err(_) => []
+            .Ok(st) => .Some(bloodtv.core.parse_xtream_series(st, series_cats))
+            .Err(_) => .None
         }
-        .Err(_) => []
+        .Err(_) => .None
     }
 
     FetchResult {
@@ -602,21 +606,29 @@ priv fn window_loop(
         let arrived = inbox.with_mutex { mut q => std.mem.take(mut q) }
         for res in move arrived {
             changed = true
-            if res.series_info is .Some(sinfo) {
-                let ep_count = sinfo.episodes.len()
-                a.set_series_info(move sinfo)
-                a.tell(.LoadedEpisodes(ep_count))
+            if !res.series_id.is_empty() {
+                // Closed, or another one opened, while it loaded
+                if !a.takes_series(res.key, res.series_id) { continue }
+                a.loading_series_info = false
+                if res.series_info is .Some(sinfo) {
+                    let ep_count = sinfo.episodes.len()
+                    a.set_series_info(move sinfo)
+                    a.tell(.LoadedEpisodes(ep_count))
+                } else if res.error is .Some(why) {
+                    a.tell(why)
+                }
                 continue
             }
+            if !a.takes_load(res.key) { continue }
             a.loading_playlist = false
-            a.loading_series_info = false
             if res.error is .Some(why) {
                 a.tell(why)
             } else {
                 let count = res.channels.len()
-                let ser_count = res.series.len()
-                a.set_channels(res.title, move res.channels)
-                a.set_series(move res.series)
+                // If only the series failed to load, the ones on screen stay.
+                let series = res.series ?? (if a.shown_key == res.key { a.series.clone() } else { [] })
+                let ser_count = series.len()
+                a.show_playlist(res.key, res.title, move res.channels, move series)
                 if ser_count > 0 {
                     a.tell(.LoadedChannelsAndSeries(count, ser_count))
                 } else {
@@ -797,15 +809,16 @@ priv fn window_loop(
                     }
                 }
                 .LoadFile(title, path) => {
+                    let key = playlist_cache_key_parts(path, "", false)
+                    if !a.takes_load(key) { continue }
                     let read_res: Option<str> = try std.sys.Fs.read_text(path)
                     match read_res {
                         .Some(text) => {
                             let chs = bloodtv.core.parse_m3u(text)
                             let epg_u = bloodtv.core.parse_m3u_epg_url(text)
-                            let key = playlist_cache_key_parts(path, "", false)
                             let _ = save_playlist_cache(cache_path, key, title, chs.view_of(), epg_u ?? "", a.now_unix)
                             let count = chs.len()
-                            a.set_channels(title, move chs)
+                            a.show_playlist(key, title, move chs, [])
                             a.tell(.LoadedFromFile(count))
                             if epg_u is .Some(eu) && a.library.epg_url.is_empty() {
                                 a.loading_epg = true
@@ -831,16 +844,16 @@ priv fn window_loop(
                     match load_playlist_cache(cache_path, key) {
                         .Some(cached) => {
                             let n = cached.channels.len()
-                            let stale = cached.updated_unix <= 0 || (a.now_unix - cached.updated_unix) > CACHE_STALE_SECS
-                            a.set_channels(cached.title, move cached.channels)
+                            let stale = cached.is_stale(src.is_xtream, a.now_unix)
+                            a.show_playlist(key, cached.title, move cached.channels, cached.series ?? [])
                             a.tell(.CachedChannels(n))
                             if stale {
-                                queue_playlist_fetch_effect(mut a, src)
+                                queue_playlist_fetch(mut a, src)
                             }
                         }
                         .None => {
                             a.loading_playlist = true
-                            queue_playlist_fetch_effect(mut a, src)
+                            queue_playlist_fetch(mut a, src)
                         }
                     }
                 }
@@ -848,7 +861,8 @@ priv fn window_loop(
                     let _ = delete_playlist_cache(cache_path, key)
                 }
                 .LoadSeriesInfo(cfg, sid) => {
-                    fetch_jobs.with_mutex { mut q => q.push(.SeriesInfo(cfg, sid)) }
+                    let key = playlist_cache_key_parts(cfg.server, cfg.username, true)
+                    fetch_jobs.with_mutex { mut q => q.push(.SeriesInfo(cfg, sid, key)) }
                 }
                 .LoadEpg(loc) => {
                     epg_jobs.with_mutex { mut q => q.push(loc) }
