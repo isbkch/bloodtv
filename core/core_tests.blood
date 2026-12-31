@@ -275,6 +275,22 @@ test "MPEG-TS HEVC keyframe detection, PTS wrap-around, fallback max_seg_bytes c
     assert cuts >= 1
 }
 
+test "parse_m3u takes bare lists of addresses, but not a provider's error page" {
+    for page in [
+        "<!DOCTYPE html>\n<html>\n<a href=\"http://h/renew.php\">Account expired</a>\n</html>"
+        "\n  {\"error\":1,\n\"url\":\"http://h/1.ts\"}"
+        "Forbidden", "[]", "Access denied. Contact support.", "HTTP/1.1 403 Forbidden", "See http://h/help"
+    ] {
+        assert parse_m3u(page).is_empty()
+    }
+    let bare = parse_m3u("http://h/1\nrtmp://h/a b\nudp://@239.0.0.1:1234\nlive/2.ts\nMy Films/film one.mp4\nlive/3\nfilm.mp4?t=a.b c\n")
+    assert bare.len() == 7
+    assert bare[4].url == "My Films/film one.mp4" && bare[4].name == "film one.mp4"
+    // After #EXTINF any line is the address, and a stray line costs nothing but itself.
+    let named = parse_m3u("#EXTINF:-1,One\nstream1\nUnavailable\n#EXTINF:-1,Two\nhttp://h/2.ts\n")
+    assert named.len() == 2 && named[0].url == "stream1" && named[1].name == "Two"
+}
+
 test "parse_m3u_epg_url extracts url-tvg and x-tvg-url from EXTM3U header" {
     assert parse_m3u_epg_url("#EXTM3U url-tvg=\"https://epg.example/a.xml.gz,https://epg.example/b.xml\"\n") == .Some("https://epg.example/a.xml.gz")
     assert parse_m3u_epg_url("#EXTM3U x-tvg-url=https://epg.example/g.xml\n") == .Some("https://epg.example/g.xml")

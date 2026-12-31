@@ -91,6 +91,7 @@ pub fn parse_m3u_epg_url(raw: str) -> Option<str> {
 /// Parses an M3U / M3U8 IPTV playlist into a list of channels.
 /// Supports #EXTINF attributes (tvg-id, tvg-name, tvg-logo, group-title), #EXTGRP,
 /// #EXTVLCOPT:http-user-agent / http-referrer, and Kodi-style `url|Header=Val` suffixes.
+/// The `#` lines are optional, but an error page that a provider sends instead of a playlist gives no channels.
 pub fn parse_m3u(raw: str) -> Vec<Channel> {
     let lines = Lines { pos: utf8_bom_len(raw) }
     let channels: Vec<Channel> = []
@@ -98,10 +99,14 @@ pub fn parse_m3u(raw: str) -> Vec<Channel> {
     let pending_group = ""
     let pending_ua = ""
     let pending_ref = ""
+    let first = true
 
     while lines.next(raw) is .Some((from, to)) {
         let line = std.text.trim_view(raw[from..to])
         if line.is_empty() { continue }
+        // HTML, XML or a JSON object
+        if first && (line.starts_with("<") || line.starts_with("{")) { return [] }
+        first = false
         if line.starts_with("#EXTM3U") { continue }
 
         if line.starts_with("#EXTINF:") {
@@ -166,7 +171,7 @@ pub fn parse_m3u(raw: str) -> Vec<Channel> {
 
         // Stream URL line (may contain Kodi-style `|User-Agent=...&Referer=...`).
         let (url, pipe_ua, pipe_ref) = split_pipe_options(line)
-        if url.is_empty() { continue }
+        if url.is_empty() || (pending is .None && !is_address(url)) { continue }
 
         let ch = match move pending {
             .Some(c) => {
@@ -193,6 +198,20 @@ pub fn parse_m3u(raw: str) -> Vec<Channel> {
     }
 
     channels
+}
+
+/// Whether a line with no `#EXTINF` above it is a stream's address rather than a sentence such as "Access denied".
+/// A path may hold spaces when it ends in a file extension.
+priv fn is_address(line: str) -> bool {
+    if (try line.find("://")) is .Ok(at) { return at > 0 && !line[0..at].contains(" ") }
+    let path = strip_query_and_frag(line)
+    let parts = path.split(".")
+    let ext = parts[parts.len() - 1]
+    let known = parts.len() > 1 && !ext.is_empty() && ext.len() <= 5
+    for b in std.bytes.of_str(ext) {
+        if !std.text.is_ascii_alnum(b) { known = false }
+    }
+    known || (path.contains("/") && !path.contains(" "))
 }
 
 /// Parses the part of `#EXTINF:` after the colon, e.g.
