@@ -320,9 +320,9 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 - [ ] Drag-and-drop `.m3u` window support
 
 #### `v1.0.0` — Production Release
-- [ ] **Apple Developer ID signing & notarization** (removes the `xattr -cr` Gatekeeper step on macOS)
+- [x] **Apple Developer ID signing & notarization** (removes the `xattr -cr` Gatekeeper step on macOS)
 - [ ] **Dedicated Android release keystore** for seamless in-place APK upgrades
-- [ ] **GitHub Actions CI/CD** running `blood check`, `blood test`, `./scripts/coverage` (≥90% gate), and `./scripts/build_android` on every PR and tag
+- [x] **GitHub Actions CI/CD** running `blood check`, `blood test`, `./scripts/coverage` (≥90% gate), and `./scripts/build_android` on every PR and tag
 - [x] **In-app updates on macOS** via GitHub Releases
 - [ ] **In-app updates on Android TV** (needs the dedicated release keystore)
 
