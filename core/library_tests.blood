@@ -1,0 +1,169 @@
+/// What a user would lose if this went wrong: the saved library, backups merged into it, and resume positions.
+namespace bloodtv.core
+
+priv fn source(name: str, location: str, username: str) -> PlaylistSource {
+    PlaylistSource { name: name.clone(), location: location.clone(), username: username.clone() }
+}
+
+priv fn full_library() -> Library {
+    Library {
+        playlists: [
+            PlaylistSource { name: "File", location: "/tmp/a.m3u", is_file: true }
+            PlaylistSource { name: "Xtream \"é\"", location: "http://xt.example:8080", is_xtream: true, username: "u", password: "p&\\w" }
+        ]
+        favorites: ["http://tv.example/1.ts", "http://tv.example/2.ts"]
+        recents: ["http://tv.example/2.ts"]
+        resume_positions: [ResumeEntry { url: "http://tv.example/m.mp4", position_secs: 120.5, duration_secs: 3600.25 }]
+        active_playlist: 1
+        epg_url: "https://epg.example/guide.xml"
+        volume: 0.5
+        muted: true
+        auto_update_check: false
+        language: "ar"
+    }
+}
+
+test "library.json keeps every field through a save and a load" {
+    let lib = full_library()
+    assert (try std.json.decode<Library>(std.json.encode(lib))) == .Ok(lib)
+    assert (try std.json.decode<Library>(std.json.encode(Library {}))) == .Ok(Library {})
+}
+
+test "a library.json from an older or newer version still loads" {
+    // Written before resume positions, languages and Xtream logins existed.
+    let old = "{\"playlists\":[{\"name\":\"Old\",\"location\":\"http://a/1.m3u\"}],\"favorites\":[\"f\"]}"
+    let .Ok(lib) = (try std.json.decode<Library>(old)) else { assert false; return }
+    assert lib == Library { playlists: [source("Old", "http://a/1.m3u", "")], favorites: ["f"] }
+    assert lib.volume == 1.0 && lib.auto_update_check && !lib.muted
+
+    // Written by a later version, then opened by this one.
+    let new = "{\"playlists\":[{\"name\":\"New\",\"location\":\"http://a/1.m3u\",\"color\":\"red\"}],\"themes\":{\"dark\":[1,2]},\"favorites\":[\"f\"]}"
+    assert (try std.json.decode<Library>(new)) == .Ok(Library { playlists: [source("New", "http://a/1.m3u", "")], favorites: ["f"] })
+}
+
+test "a backup can't bring in a number that library.json couldn't be read back with" {
+    // These would be written as `null`, and the whole library then fails to load.
+    for odd in ["1e999", "-1e999", "null", "\"60\"", "NaN"] {
+        assert parse_backup_json("{\"version\":1,\"resume_positions\":[{\"url\":\"u\",\"position_secs\":60.0,\"duration_secs\":${odd}}]}") is .None
+        assert parse_backup_json("{\"version\":1,\"resume_positions\":[{\"url\":\"u\",\"position_secs\":${odd},\"duration_secs\":60.0}]}") is .None
+    }
+}
+
+test "merging a backup adds to the library without touching what is already there" {
+    let mine = Library {
+        playlists: [source("Mine", "http://a", "u1"), source("Other", "http://b", "")]
+        favorites: ["f1", "f2"]
+        recents: ["r1"]
+        resume_positions: [ResumeEntry { url: "film", position_secs: 10.0, duration_secs: 100.0 }]
+        epg_url: "http://mine/epg"
+        volume: 0.3
+        language: "tr"
+        auto_update_check: false
+    }
+    let bundle = BackupBundle {
+        playlists: [
+            PlaylistSource { name: "Renamed", location: "http://a", username: "u1", password: "new" }
+            source("Same server, other login", "http://a", "u2")
+            source("Blank", "  ", "")
+        ]
+        favorites: ["f2", "", "f3"]
+        recents: ["r1", "", "r2"]
+        resume_positions: [
+            ResumeEntry { url: "film", position_secs: 50.0, duration_secs: 100.0 }
+            ResumeEntry { url: "", position_secs: 50.0, duration_secs: 100.0 }
+            ResumeEntry { url: "barely started", position_secs: 4.9, duration_secs: 100.0 }
+            ResumeEntry { url: "finished", position_secs: 99.0, duration_secs: 100.0 }
+        ]
+        epg_url: "http://theirs/epg"
+    }
+    assert merge_backup(mut mine, bundle, false) == 2 // the blank one doesn't count
+    assert mine.playlists == [
+        PlaylistSource { name: "Renamed", location: "http://a", username: "u1", password: "new" }
+        source("Other", "http://b", "")
+        source("Same server, other login", "http://a", "u2")
+    ]
+    assert mine.active_playlist == 2
+    assert mine.favorites == ["f1", "f2", "f3"]
+    assert mine.recents == ["r1", "r2"]
+    assert mine.resume_positions == [ResumeEntry { url: "film", position_secs: 50.0, duration_secs: 100.0 }]
+    assert mine.epg_url == "http://mine/epg"
+    assert mine.volume == 0.3 && mine.language == "tr" && !mine.auto_update_check
+
+    // The same backup again changes nothing.
+    let once = mine.clone()
+    assert merge_backup(mut mine, bundle, false) == 2
+    assert mine == once
+}
+
+test "a merged backup fills in a missing guide address and stops at 30 recents" {
+    let lib = Library { epg_url: "  " }
+    for i in 0..29u64 { lib.recents.push("mine${i}") }
+    let _ = merge_backup(mut lib, BackupBundle { recents: ["a", "b"], epg_url: " http://epg " }, false)
+    assert lib.epg_url == "http://epg"
+    assert lib.recents.len() == 30 && lib.recents[0] == "mine0" && lib.recents[29] == "a"
+}
+
+test "replacing with a backup drops the old content but keeps this device's settings" {
+    let lib = full_library()
+    let bundle = BackupBundle { playlists: [source("Only", "http://only", "")], favorites: ["x"] }
+    assert merge_backup(mut lib, bundle, true) == 1
+    assert lib == Library {
+        playlists: [source("Only", "http://only", "")]
+        favorites: ["x"]
+        volume: 0.5
+        muted: true
+        auto_update_check: false
+        language: "ar"
+    }
+    // An empty backup leaves an empty library, with no active playlist out of range.
+    assert merge_backup(mut lib, BackupBundle {}, true) == 0
+    assert lib.playlists.is_empty() && lib.favorites.is_empty() && lib.active_playlist == 0
+}
+
+test "a file that is no backup is refused, or at worst changes nothing" {
+    for raw in ["", "[]", "null", "{\"version\":0}", "{\"version\":2}", "{\"version\":\"1\"}", "{\"playlists\":[{\"name\":\"no location\"}]}", "{\"version\":1,\"playlists\":["] {
+        assert parse_backup_json(raw) is .None
+    }
+    let lib = full_library()
+    let before = lib.clone()
+    if parse_backup_json("{\"some\":\"other file\"}") is .Some(bundle) { let _ = merge_backup(mut lib, bundle, false) }
+    assert lib == before
+}
+
+test "resume positions start at 5 seconds and end at 95 percent" {
+    let lib = Library {}
+    lib.set_resume_position("a", 4.999, 1000.0)
+    assert lib.resume_positions.is_empty()
+    lib.set_resume_position("a", 5.0, 1000.0)
+    assert lib.resume_position("a") == 5.0
+    lib.set_resume_position("a", 949.0, 1000.0)
+    assert lib.resume_position("a") == 949.0
+    lib.set_resume_position("a", 950.0, 1000.0)
+    assert lib.resume_positions.is_empty()
+
+    // Going back to the start forgets the old position rather than keeping it.
+    lib.set_resume_position("a", 500.0, 1000.0)
+    lib.set_resume_position("a", 1.0, 1000.0)
+    assert lib.resume_position("a") == 0.0
+
+    // Without a length worth trusting there is no telling the end.
+    for len in [0.0f64, 30.0] {
+        lib.set_resume_position("a", 29.9, len)
+        assert lib.resume_position("a") == 29.9
+    }
+    lib.set_resume_position("a", 29.9, 30.5)
+    assert lib.resume_position("a") == 0.0
+}
+
+test "the 200 latest resume positions are kept, each address once" {
+    let lib = Library {}
+    for i in 0..205u64 { lib.set_resume_position("v${i}", 60.0, 3600.0) }
+    assert lib.resume_positions.len() == 200
+    assert lib.resume_positions[0].url == "v204" && lib.resume_positions[199].url == "v5"
+    assert lib.resume_position("v4") == 0.0
+    // The oldest one, watched again, moves to the front and pushes nothing out.
+    lib.set_resume_position("v5", 90.0, 3600.0)
+    assert lib.resume_positions.len() == 200
+    assert lib.resume_positions[0] == ResumeEntry { url: "v5", position_secs: 90.0, duration_secs: 3600.0 }
+    assert lib.resume_positions[199].url == "v6"
+}

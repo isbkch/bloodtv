@@ -1,0 +1,100 @@
+/// The JSON that `NativeCore.kt` reads and writes, spelled out. Kotlin takes a default for a field it can't find, so a
+/// renamed one would leave the TV app without channels or a guide, and without an error.
+namespace bloodtv.core_ffi
+
+/// The first of `parts` that `json` doesn't hold; empty when they are all there.
+priv fn missing(json: str, parts: [str]) -> str {
+    for p in parts { if !json.contains(p) { return p.clone() } }
+    ""
+}
+
+test "a playlist reaches Android with every field it reads" {
+    let raw = "#EXTM3U url-tvg=\"http://epg\"\n#EXTINF:90 tvg-id=\"i\" tvg-name=\"t\" tvg-logo=\"http://l\" group-title=\"G \\\"1\\\"\",Näme\n#EXTVLCOPT:http-user-agent=UA\n#EXTVLCOPT:http-referrer=http://r\nhttp://a/1.ts\n#EXTINF:-1,Second\nhttp://a/2.ts\n"
+    let json = parse_m3u_json_str(raw)
+    assert missing(json, [
+        "\"epg_url\":\"http://epg\"", "\"channels\":[{", "\"id\":\"i\"", "\"name\":\"Näme\"", "\"url\":\"http://a/1.ts\"",
+        "\"logo\":\"http://l\"", "\"tvg_name\":\"t\"", "\"user_agent\":\"UA\"", "\"referrer\":\"http://r\"",
+        "\"duration\":90", "\"duration\":-1", "\"is_vod\":false", "\"groups\":[{", "\"count\":1"
+    ]) == ""
+    // The sample playlist goes through the same decoder.
+    assert missing(sample_channels_json(), ["\"channels\":[{", "\"groups\":[{", "\"name\":", "\"url\":\"https://"]) == ""
+}
+
+test "an Xtream request as Android writes it gives channels and films" {
+    let request = "{\"server\":\"http:\\/\\/xt:80\",\"username\":\"u\",\"password\":\"p\",\"live_cats_json\":\"[{\\\"category_id\\\":\\\"1\\\",\\\"category_name\\\":\\\"Info\\\"}]\",\"live_streams_json\":\"[{\\\"stream_id\\\":1,\\\"name\\\":\\\"News\\\",\\\"category_id\\\":\\\"1\\\"}]\",\"vod_cats_json\":\"[]\",\"vod_streams_json\":\"[{\\\"stream_id\\\":2,\\\"name\\\":\\\"Film\\\"}]\"}"
+    assert missing(parse_xtream_json_str(request), [
+        "\"epg_url\":\"http://xt:80/xmltv.php?username=u&password=p\""
+        "\"name\":\"News\"", "\"url\":\"http://xt:80/live/u/p/1.ts\"", "\"group\":\"Info\""
+        "\"name\":\"Film\"", "\"url\":\"http://xt:80/movie/u/p/2.mp4\"", "\"is_vod\":true"
+    ]) == ""
+    // Android sends "[]" for films it failed to fetch.
+    let live_only = parse_xtream_json_str(request.replace("[{\\\"stream_id\\\":2,\\\"name\\\":\\\"Film\\\"}]", "[]"))
+    assert live_only.contains("News") && !live_only.contains("Film")
+}
+
+test "a filter request as Android writes it answers with positions in the list" {
+    let channel = "{\"id\":\"\",\"name\":\"NAME\",\"url\":\"URL\",\"group\":\"GROUP\",\"logo\":\"\",\"tvg_name\":\"\",\"user_agent\":\"\",\"referrer\":\"\",\"duration\":-1,\"is_vod\":VOD}"
+    let row = channel.replace("NAME", "News One").replace("URL", "a").replace("GROUP", "Info").replace("VOD", "false")
+    let rows = "${row},${row.replace("News One", "Goals").replace("\"a\"", "\"b\"").replace("Info", "Sport")},${row.replace("News One", "News Film").replace("\"a\"", "\"c\"").replace("false", "true")}"
+    let base = "{\"channels\":[${rows}],\"group\":\"\",\"only_favorites\":false,\"only_vod\":false,\"favorites\":[],\"query\":\"\"}"
+    assert filter_channels_json_str(base) == "[0,1,2]"
+    assert filter_channels_json_str(base.replace("\"group\":\"\",\"only", "\"group\":\"Info\",\"only")) == "[0,2]"
+    assert filter_channels_json_str(base.replace("\"only_favorites\":false", "\"only_favorites\":true")) == "[]"
+    assert filter_channels_json_str(base.replace("\"only_favorites\":false", "\"only_favorites\":true").replace("\"favorites\":[]", "\"favorites\":[\"b\",\"gone\"]")) == "[1]"
+    assert filter_channels_json_str(base.replace("\"only_vod\":false", "\"only_vod\":true")) == "[2]"
+    assert filter_channels_json_str(base.replace("\"query\":\"\"", "\"query\":\"goals\"")) == "[1]"
+    assert filter_channels_json_str(base.replace("\"query\":\"\"", "\"query\":\"zzzz\"")) == "[]"
+}
+
+priv fn show(start: str, stop: str, title: str) -> str {
+    "<programme start=\"20261227${start}00 +0000\" stop=\"20261227${stop}00 +0000\" channel=\"One\"><title>${title}</title><desc>About ${title}</desc></programme>"
+}
+
+test "a guide reaches Android with what is on, what is next, and a window from the last half hour" {
+    // 12:40 UTC, so the window starts at 12:30 and by default is three hours long.
+    let now: i64 = 1_798_375_200
+    let xml = "<tv>${show("1130", "1230", "Over")}${show("1230", "1300", "On")}${show("1300", "1530", "Next")}${show("1530", "1600", "Later")}</tv>"
+    let json = parse_xmltv_json_str(std.bytes.of_str(xml), "[\"one\",\"none\"]", now, 0)
+    assert missing(json, [
+        "{\"total_programs\":4,\"entries\":[{\"channel_id\":\"one\",\"now_next\":{\"now\":{"
+        "\"start\":1798374600", "\"stop\":1798376400", "\"title\":\"On\"", "\"desc\":\"About On\""
+        "\"next\":{", "\"title\":\"Next\"", "\"progress\":0.33", "\"window\":[{"
+    ]) == ""
+    // What ended as the window starts, or starts as it ends, is out; so is a channel without programmes.
+    assert !json.contains("Over") && !json.contains("Later") && !json.contains("\"none\"")
+    assert parse_xmltv_json_str(std.bytes.of_str(xml), "[\"one\"]", now, 21_600).contains("Later")
+    // Between programmes Kotlin finds `null`, which it takes for nothing.
+    assert parse_xmltv_json_str(std.bytes.of_str(xml), "[\"one\"]", now + 86_400, 0) == "{\"total_programs\":4,\"entries\":[]}"
+    assert parse_xmltv_json_str(std.bytes.of_str(xml), "[\"one\"]", now - 7200, 0).contains("\"now\":null")
+    assert parse_xmltv_json_str(std.bytes.of_str(xml), "not json", now, 0) == "{\"total_programs\":4,\"entries\":[]}"
+}
+
+test "series and episodes reach Android with every field it reads" {
+    let list = parse_xtream_series_json_str("{\"series_cats_json\":\"[{\\\"category_id\\\":5,\\\"category_name\\\":\\\"Crime\\\"}]\",\"series_json\":\"[{\\\"series_id\\\":12,\\\"name\\\":\\\"Dark\\\",\\\"category_id\\\":5,\\\"cover\\\":\\\"c\\\",\\\"plot\\\":\\\"pl\\\",\\\"rating\\\":8.7}]\"}")
+    assert list == "[{\"series_id\":\"12\",\"name\":\"Dark\",\"group\":\"Crime\",\"cover\":\"c\",\"plot\":\"pl\",\"rating\":\"8.7\"}]"
+
+    let info = parse_xtream_series_info_json_str("{\"server\":\"http://xt\",\"username\":\"u\",\"password\":\"p\",\"series_id\":\"12\",\"info_json\":\"{\\\"info\\\":{\\\"name\\\":\\\"Dark\\\",\\\"plot\\\":\\\"pl\\\",\\\"cover\\\":\\\"c\\\"},\\\"episodes\\\":{\\\"2\\\":[{\\\"id\\\":7,\\\"episode_num\\\":3,\\\"title\\\":\\\"T\\\",\\\"info\\\":{\\\"plot\\\":\\\"ep\\\",\\\"duration_secs\\\":60}}]}}\"}")
+    assert missing(info, [
+        "\"series_id\":\"12\"", "\"name\":\"Dark\"", "\"plot\":\"pl\"", "\"cover\":\"c\"", "\"seasons\":[2]", "\"episodes\":[{"
+        "\"id\":\"7\"", "\"season\":2", "\"episode_num\":3", "\"title\":\"T\"", "\"url\":\"http://xt/series/u/p/7.mp4\"", "\"plot\":\"ep\"", "\"duration_secs\":60"
+    ]) == ""
+}
+
+test "a backup from Android or the Mac comes back with every field Android reads" {
+    // As `exportBackupToFile` writes it.
+    let raw = "{\"version\":1,\"exported_unix\":5,\"playlists\":[{\"name\":\"TV\",\"location\":\"http:\\/\\/xt\",\"is_file\":false,\"is_xtream\":true,\"username\":\"u\",\"password\":\"p\"}],\"favorites\":[\"f\"],\"recents\":[],\"resume_positions\":[{\"url\":\"v\",\"position_secs\":61.5,\"duration_secs\":0}],\"epg_url\":\"http:\\/\\/epg\"}"
+    let json = parse_backup_json_str(raw)
+    assert missing(json, [
+        "\"version\":1", "\"playlists\":[{", "\"name\":\"TV\"", "\"location\":\"http://xt\"", "\"is_file\":false", "\"is_xtream\":true"
+        "\"username\":\"u\"", "\"password\":\"p\"", "\"favorites\":[\"f\"]", "\"resume_positions\":[{", "\"url\":\"v\"", "\"position_secs\":61.5", "\"epg_url\":\"http://epg\""
+    ]) == ""
+}
+
+test "text that is not UTF-8 is still read, with a mark for each byte it can't place" {
+    let raw: Vec<u8> = std.bytes.of_str("#EXTM3U\n#EXTINF:-1,Caf")
+    raw.push(0xE9)
+    for b in std.bytes.of_str("\nhttp://a/1.ts\n") { raw.push(b) }
+    let text = bytes_to_str(raw)
+    assert text.contains("Caf?\n")
+    assert missing(parse_m3u_json_str(text), ["\"name\":\"Caf?\"", "\"url\":\"http://a/1.ts\""]) == ""
+}

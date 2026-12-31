@@ -1,0 +1,105 @@
+/// The segmenter on a real network: pieces of any size, damage in the middle, and bytes that were never video.
+namespace bloodtv.core
+
+/// A stream of `keyframes` pictures two seconds apart, with a delta picture after each.
+priv fn steady_stream(keyframes: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in make_pat(0x1000) { out.push(b) }
+    for b in make_pmt_with_codec(0x1000, 0x0100, STREAM_TYPE_H264) { out.push(b) }
+    for i in 0..keyframes {
+        for b in make_video_pes(0x0100, 90_000 + i * 180_000, true, .None) { out.push(b) }
+        for b in make_video_pes(0x0100, 180_000 + i * 180_000, false, .Some(0x41)) { out.push(b) }
+    }
+    out
+}
+
+/// The playlist and every segment, so that two segmenters can be compared.
+priv fn result_of(mut s: TsSegmenter) -> (str, Vec<Vec<u8>>) {
+    let _ = s.flush()
+    let data: Vec<Vec<u8>> = []
+    for seg in s.segments { data.push(seg.data.clone()) }
+    (s.playlist(), data)
+}
+
+test "segments don't depend on how the network cut the stream" (seed: u64) {
+    let stream = steady_stream(12)
+    let whole = TsSegmenter.new(2.0, 50)
+    assert whole.push(stream) == 11
+    let expected = result_of(mut whole)
+
+    let pieces = TsSegmenter.new(2.0, 50)
+    let made: u64 = 0
+    let at: u64 = 0
+    let x = seed + 1
+    while at < stream.len() {
+        // Seed 0 goes a byte at a time; the others take up to three packets.
+        x = (x * 1_103_515_245 + 12_345) % 2_147_483_648
+        let n = if seed == 0 { 1 } else { x / 65_536 % 564 + 1 }
+        let end = std.num.min(at + n, stream.len())
+        made += pieces.push(stream.view_of()[at..end])
+        at = end
+    }
+    assert made == 11
+    assert result_of(mut pieces) == expected
+}
+
+test "every segment starts with the tables and a keyframe, so a player can join anywhere" {
+    let s = TsSegmenter.new(2.0, 50)
+    let _ = s.push(steady_stream(6))
+    assert s.segments.len() == 5
+    for seg in s.segments {
+        assert seg.data.len() % TS_PACKET_SIZE == 0
+        let pat = parse_ts_packet(seg.data.view_of()[0..188])
+        let pmt = parse_ts_packet(seg.data.view_of()[188..376])
+        let first = parse_ts_packet(seg.data.view_of()[376..564])
+        assert pat is .Some(a) && a.pid == PAT_PID
+        assert pmt is .Some(b) && b.pid == 0x1000
+        assert first is .Some(c) && c.pid == 0x0100 && c.rai
+        assert seg.duration == 2.0
+    }
+}
+
+test "damage in the middle of a stream costs only the packets it hit" {
+    let stream = steady_stream(6)
+    // Packets 0 and 1 are the tables. A lost piece of packet 5, then noise before packet 9.
+    let broken: Vec<u8> = []
+    for i in 0..stream.len() {
+        if i >= 5 * 188 + 50 && i < 5 * 188 + 90 { continue }
+        if i == 9 * 188 { for _ in 0..77u64 { broken.push(0x00) } }
+        broken.push(stream[i])
+    }
+    let s = TsSegmenter.new(2.0, 50)
+    let _ = s.push(broken)
+    let _ = s.flush()
+    // Of 14 packets, the one cut short is gone, and the one before the noise can't be told from it.
+    assert s.packets == 12
+    for seg in s.segments {
+        assert seg.data.len() % TS_PACKET_SIZE == 0
+        for at in 0..(seg.data.len() / TS_PACKET_SIZE) { assert seg.data[at * TS_PACKET_SIZE] == TS_SYNC_BYTE }
+    }
+}
+
+test "bytes that are no stream never stop the program or make a segment" (seed: u64) {
+    let s = TsSegmenter.new(2.0, 4)
+    let x = seed + 1
+    let noise: Vec<u8> = []
+    for _ in 0..40_000u64 {
+        x = (x * 1_103_515_245 + 12_345) % 2_147_483_648
+        noise.push((x / 65_536 % 256).to_u8())
+    }
+    // Every packet header is right and everything after it is noise, so each parser sees each kind of nonsense.
+    let framed = noise.clone()
+    let at: u64 = 0
+    while at < framed.len() {
+        framed[at] = TS_SYNC_BYTE
+        if at % 376 == 0 { framed[at + 1] = 0x40; framed[at + 2] = 0x00 }
+        at += TS_PACKET_SIZE
+    }
+    let _ = s.push(framed)
+    assert s.packets > 200
+    for seg in s.segments { assert seg.data.len() % TS_PACKET_SIZE == 0 }
+
+    let page = TsSegmenter.new(2.0, 4)
+    for _ in 0..200u64 { let _ = page.push(std.bytes.of_str("<html><body>Account expired</body></html>\n")) }
+    assert page.packets == 0 && page.segments.is_empty() && page.playlist() == "" && !page.flush()
+}
