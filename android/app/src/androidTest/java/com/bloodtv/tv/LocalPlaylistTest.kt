@@ -100,6 +100,11 @@ class LocalPlaylistTest {
         assertTrue(found("content://files/42", "application/vnd.apple.mpegurl"))
         assertTrue(found("content://files/usb/TV.m3u", "application/octet-stream"))
         assertTrue(found("content://files/usb/TV.m3u8", "text/plain"))
+        assertTrue(found("content://files/42", "application/x-mpegURL"))
+        assertTrue(found("content://files/usb/My.TV.m3u", "application/octet-stream"))
+        assertTrue(found("content://files/com.some.app/files/TV.1.2.3.m3u8", "application/octet-stream"))
+        assertTrue(found("content://files/usb/TV.M3U", "application/octet-stream"))
+        assertTrue(!found("content://files/usb/TV.m3u.zip", "application/octet-stream"))
         assertTrue(!found("content://files/usb/film.mp4", "video/mp4"))
         assertTrue(!found("content://files/usb/notes.txt", "text/plain"))
     }
