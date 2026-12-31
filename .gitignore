@@ -13,3 +13,5 @@ android/app/src/main/cpp/bloodtv_core.h
 .paradev
 .agents
 .claude
+debug.keystore
+android-release.p12
