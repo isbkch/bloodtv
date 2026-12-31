@@ -599,7 +599,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         }
         .AboutLine1 => {
             let os = match std.os.target() { .MacOs => "macOS", .Windows => "Windows", _ => "Linux" }
-            pick(l, "Native ${os} IPTV player built in Blood.", "مشغّل IPTV أصلي لنظام ${os} مبني بلغة Blood.", "Blood ile yazılmış yerel ${os} IPTV oynatıcısı.")
+            pick(l, "The fastest native ${os} IPTV player.", "مشغّل IPTV أصلي لنظام ${os} مبني بلغة Blood.", "Blood ile yazılmış yerel ${os} IPTV oynatıcısı.")
         }
         .AboutLine2 => pick(l, "Stream Live TV, Movies, Series, and EPG guides", "شاهد القنوات المباشرة والأفلام والمسلسلات ودليل البرامج", "Canlı TV, film, dizi ve EPG rehberlerini")
         .AboutLine3 => match std.os.target() {
