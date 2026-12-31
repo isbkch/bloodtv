@@ -11,9 +11,35 @@ pub enum Win { Main, Float, About }
 pub enum NavFilter {
     All
     Favorites
+    Live
     Vod
     Series
+    /// A group of live channels. Films and series can have a group of the same name.
     Group(str)
+    VodGroup(str)
+    SeriesGroup(str)
+}
+
+/// The parts of the side menu that open to show their groups.
+@derive(Copy, Eq, Show)
+pub enum Section { Live, Movies, Series }
+
+pub fn Section.filter(s: Section) -> NavFilter {
+    match s {
+        .Live => .Live
+        .Movies => .Vod
+        .Series => .Series
+    }
+}
+
+/// The section `f` shows something from.
+pub fn NavFilter.section(f: NavFilter) -> Option<Section> {
+    match f {
+        .Live | .Group(_) => .Some(.Live)
+        .Vod | .VodGroup(_) => .Some(.Movies)
+        .Series | .SeriesGroup(_) => .Some(.Series)
+        .All | .Favorites => .None
+    }
 }
 
 /// What the player is doing. `Live` also covers a film that is playing.
@@ -148,6 +174,7 @@ pub enum Effect {
 pub enum Msg {
     Tick
     SelectFilter(NavFilter)
+    ToggleSection(Section)
     SetSearch(str)
     ClearSearch
     SetPage(u64)
@@ -214,7 +241,13 @@ pub enum Msg {
 pub struct App {
     pub library: bloodtv.core.Library = bloodtv.core.Library {}
     pub channels: Vec<bloodtv.core.Channel> = []
+    /// Groups of the live channels, the films and the series.
     pub groups: Vec<bloodtv.core.GroupCount> = []
+    pub vod_groups: Vec<bloodtv.core.GroupCount> = []
+    pub series_groups: Vec<bloodtv.core.GroupCount> = []
+    pub open_section: Option<Section> = .None
+    /// Goes up when a section opens, so the side menu scrolls back to its top.
+    pub menu_turn: u64 = 0
     pub visible: Vec<u64> = []
     pub vod_count: u64 = 0
     pub series: Vec<bloodtv.core.SeriesItem> = []
@@ -299,6 +332,7 @@ pub fn App.set_channels(mut a: App, title: str, move channels: Vec<bloodtv.core.
     a.shown_key = ""
     // Series come with a playlist, so the last one's go with it.
     a.series = []
+    a.series_groups = []
     a.active_series = .None
     a.loading_series_info = false
     let vc: u64 = 0
@@ -307,7 +341,9 @@ pub fn App.set_channels(mut a: App, title: str, move channels: Vec<bloodtv.core.
     }
     a.vod_count = vc
     a.channels = move channels
-    a.groups = bloodtv.core.group_counts(a.channels.view_of())
+    a.groups = bloodtv.core.kind_group_counts(a.channels.view_of(), false)
+    a.vod_groups = bloodtv.core.kind_group_counts(a.channels.view_of(), true)
+    a.open_section = a.first_section()
     a.filter = .All
     a.search = ""
     a.page = 0
@@ -319,8 +355,28 @@ pub fn App.set_series(mut a: App, move items: Vec<bloodtv.core.SeriesItem>) {
     a.series = move items
     a.active_series = .None
     a.loading_series_info = false
-    a.visible_series = bloodtv.core.filter_series(a.series.view_of(), a.search)
+    a.series_groups = bloodtv.core.series_group_counts(a.series.view_of())
+    if a.open_section is .None { a.open_section = a.first_section() }
+    a.recompute_visible()
 }
+
+/// Whether the side menu sorts its groups into sections: there is more than one kind of content. Series count as
+/// more than one, because All Channels doesn't hold them.
+pub fn App.has_sections(a: App) -> bool {
+    !a.series.is_empty() || (!a.groups.is_empty() && !a.vod_groups.is_empty())
+}
+
+priv fn App.first_section(a: App) -> Option<Section> {
+    if !a.groups.is_empty() { return .Some(.Live) }
+    if !a.vod_groups.is_empty() { return .Some(.Movies) }
+    if !a.series.is_empty() { .Some(.Series) } else { .None }
+}
+
+/// Whether the main column lists series rather than channels.
+pub fn App.on_series(a: App) -> bool { a.filter.section() == .Some(.Series) }
+
+/// How many channels or series the main column lists, over all its pages.
+pub fn App.shown_count(a: App) -> u64 { if a.on_series() { a.visible_series.len() } else { a.visible.len() } }
 
 /// Puts a playlist from the cache or its provider on screen.
 pub fn App.show_playlist(mut a: App, key: str, title: str, move channels: Vec<bloodtv.core.Channel>, move series: Vec<bloodtv.core.SeriesItem>) {
@@ -357,22 +413,37 @@ pub fn App.set_series_info(mut a: App, move info: bloodtv.core.SeriesInfo) {
     a.active_series = .Some(move info)
 }
 
+priv fn App.select_filter(mut a: App, move f: NavFilter) {
+    a.filter = move f
+    a.page = 0
+    a.active_series = .None
+    a.loading_series_info = false
+    a.recompute_visible()
+}
+
 pub fn App.recompute_visible(mut a: App) {
-    a.visible_series = bloodtv.core.filter_series(a.series.view_of(), a.search)
+    let series_group = match a.filter {
+        .SeriesGroup(g) => g.clone()
+        _ => ""
+    }
+    a.visible_series = bloodtv.core.filter_series(a.series.view_of(), series_group, a.search)
     a.visible = match a.filter {
+        .Live => bloodtv.core.filter_kind(a.channels.view_of(), false, "", a.search)
         .Vod => bloodtv.core.filter_vod_channels(a.channels.view_of(), a.search)
-        .Series => []
+        .VodGroup(g) => bloodtv.core.filter_kind(a.channels.view_of(), true, g, a.search)
+        .Series | .SeriesGroup(_) => []
         .All => bloodtv.core.filter_channels(a.channels.view_of(), "", false, a.library.favorites.view_of(), a.search)
         .Favorites => bloodtv.core.filter_channels(a.channels.view_of(), "", true, a.library.favorites.view_of(), a.search)
-        .Group(g) => bloodtv.core.filter_channels(a.channels.view_of(), g.clone(), false, a.library.favorites.view_of(), a.search)
+        .Group(g) => bloodtv.core.filter_kind(a.channels.view_of(), false, g, a.search)
     }
     let pages = a.page_count()
     if a.page >= pages { a.page = if pages > 0 { pages - 1 } else { 0 } }
 }
 
 pub fn App.page_count(a: App) -> u64 {
-    if a.visible.is_empty() { return 1 }
-    (a.visible.len() + PAGE_SIZE - 1) / PAGE_SIZE
+    let n = a.shown_count()
+    if n == 0 { return 1 }
+    (n + PAGE_SIZE - 1) / PAGE_SIZE
 }
 
 /// Row of the playing channel in the list as it is now: a search, a filter or a refresh may have moved it since
@@ -501,13 +572,18 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 }
             }
         }
-        .SelectFilter(f) => {
-            a.filter = move f
-            a.page = 0
-            if !(a.filter is .Series) {
-                a.active_series = .None
+        .SelectFilter(f) => a.select_filter(move f)
+        .ToggleSection(s) => {
+            let is_open = a.open_section == .Some(s)
+            if is_open && a.filter.section() == .Some(s) {
+                a.open_section = .None
+            } else {
+                if !is_open {
+                    a.open_section = .Some(s)
+                    a.menu_turn += 1
+                }
+                a.select_filter(s.filter())
             }
-            a.recompute_visible()
         }
         .SetSearch(q) => {
             a.search = move q

@@ -88,6 +88,7 @@ pub enum Text {
     TestStreams
     AllChannels
     Favorites
+    LiveTv
     Movies
     Series
     MoviesIn(str)
@@ -99,6 +100,7 @@ pub enum Text {
     LoadingPlaylist
     Engine
     ChannelCount(u64)
+    SeriesCount(u64)
     ListView
     TvGuideKey
     Refresh
@@ -388,6 +390,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .TestStreams => pick(l, "Built-in Test Streams", "قنوات تجريبية مدمجة", "Yerleşik Test Yayınları")
         .AllChannels => pick(l, "All Channels", "كل القنوات", "Tüm Kanallar")
         .Favorites => pick(l, "Favorites", "المفضلة", "Favoriler")
+        .LiveTv => pick(l, "Live TV", "البث المباشر", "Canlı TV")
         .Movies => pick(l, "Movies (VOD)", "الأفلام (VOD)", "Filmler (VOD)")
         .Series => pick(l, "Series", "المسلسلات", "Diziler")
         .MoviesIn(g) => pick(l, "Movies · ${g}", "الأفلام · ${iso(g)}", "Filmler · ${g}")
@@ -406,6 +409,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
             _ => pick(l, "mpv playback", "التشغيل عبر mpv", "mpv ile oynatma")
         }
         .ChannelCount(n) => pick(l, "${n} channels", "عدد القنوات: ${n}", "${n} kanal")
+        .SeriesCount(n) => pick(l, "${n} series", "عدد المسلسلات: ${n}", "${n} dizi")
         .ListView => pick(l, "List View", "عرض القائمة", "Liste Görünümü")
         .TvGuideKey => pick(l, "TV Guide (G)", "دليل التلفاز (G)", "TV Rehberi (G)")
         .Refresh => pick(l, "Refresh", "تحديث", "Yenile")
@@ -700,11 +704,14 @@ pub fn Text.say(t: Text, l: Lang) -> str {
     }
 }
 
+/// What core puts before the name of a film group.
+pub const MOVIES_PREFIX: str = "Movies · "
+
 /// Group names that `core` makes up are English in the data, because filters compare them. Provider names pass through.
 pub fn group_text(group: str, l: Lang) -> str {
     if group == "All Channels" { return Text.AllChannels.say(l) }
     if group == "Test Streams" { return pick(l, "Test Streams", "قنوات تجريبية", "Test Yayınları") }
-    if group.starts_with("Movies · ") { return Text.MoviesIn(group["Movies · ".len()..group.len()].clone()).say(l) }
+    if group.starts_with(MOVIES_PREFIX) { return Text.MoviesIn(group[MOVIES_PREFIX.len()..group.len()].clone()).say(l) }
     if group.starts_with("Series · ") { return Text.SeriesIn(group["Series · ".len()..group.len()].clone()).say(l) }
     group.clone()
 }

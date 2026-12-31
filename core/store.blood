@@ -108,19 +108,43 @@ pub fn Library.remove_playlist(mut lib: Library, idx: u64) -> bool {
 
 /// Returns indices of VOD channels matching an optional fuzzy query.
 pub fn filter_vod_channels(channels: [Channel], query: str) -> Vec<u64> {
+    filter_kind(channels, true, "", query)
+}
+
+/// Returns indices of the films (`is_vod`) or the live channels in `group`, or in all of them when it is empty,
+/// that match an optional fuzzy query.
+pub fn filter_kind(channels: [Channel], is_vod: bool, group: str, query: str) -> Vec<u64> {
     let candidates: Vec<u64> = []
-    for i in 0..channels.len() {
-        if channels[i].is_vod { candidates.push(i) }
-    }
-    let q = query.trim()
-    if q.is_empty() { return candidates }
     let labels: Vec<str> = []
-    for idx in candidates {
-        let ch = channels[idx]
-        labels.push("${ch.name} ${ch.group}")
+    let searching = !query.trim().is_empty()
+    for i in 0..channels.len() {
+        let ch = channels[i]
+        if ch.is_vod != is_vod || !is_in_group(ch.group, group, NO_GROUP) { continue }
+        candidates.push(i)
+        if searching { labels.push("${ch.name} ${ch.group}") }
     }
+    if searching { ranked_by(query, labels.view_of(), candidates.view_of()) } else { candidates }
+}
+
+/// Returns indices of the Xtream Series in `group`, or in all of them when it is empty, that match an optional
+/// fuzzy query.
+pub fn filter_series(series: [SeriesItem], group: str, query: str) -> Vec<u64> {
+    let candidates: Vec<u64> = []
+    let labels: Vec<str> = []
+    let searching = !query.trim().is_empty()
+    for i in 0..series.len() {
+        let s = series[i]
+        if !is_in_group(s.group, group, NO_SERIES_GROUP) { continue }
+        candidates.push(i)
+        if searching { labels.push("${s.name} ${s.group}") }
+    }
+    if searching { ranked_by(query, labels.view_of(), candidates.view_of()) } else { candidates }
+}
+
+/// The `candidates` whose label matches `query`, best first. `labels` runs parallel to `candidates`.
+priv fn ranked_by(query: str, labels: [str], candidates: [u64]) -> Vec<u64> {
     let m = fuzzy.Matcher.new(.Smart)
-    let ranked = m.rank_lines(q.clone(), labels.view_of(), 500, .Fuzzy)
+    let ranked = m.rank_lines(query.trim(), labels, 500, .Fuzzy)
     let out: Vec<u64> = []
     for r in ranked {
         if r.index < candidates.len() { out.push(candidates[r.index]) }
@@ -128,25 +152,12 @@ pub fn filter_vod_channels(channels: [Channel], query: str) -> Vec<u64> {
     out
 }
 
-/// Returns indices of Xtream Series matching an optional fuzzy query.
-pub fn filter_series(series: [SeriesItem], query: str) -> Vec<u64> {
-    let q = query.trim()
-    if q.is_empty() {
-        let all: Vec<u64> = []
-        for i in 0..series.len() { all.push(i) }
-        return all
-    }
-    let labels: Vec<str> = []
-    for s in series {
-        labels.push("${s.name} ${s.group}")
-    }
-    let m = fuzzy.Matcher.new(.Smart)
-    let ranked = m.rank_lines(q.clone(), labels.view_of(), 500, .Fuzzy)
-    let out: Vec<u64> = []
-    for r in ranked {
-        if r.index < series.len() { out.push(r.index) }
-    }
-    out
+// What the group counts call the group of items that have none.
+priv const NO_GROUP: str = "All Channels"
+priv const NO_SERIES_GROUP: str = "Series"
+
+priv fn is_in_group(own: str, wanted: str, none: str) -> bool {
+    wanted.is_empty() || own == wanted || (own.is_empty() && wanted == none)
 }
 
 @derive(Eq, Show, std.Json)
@@ -157,20 +168,42 @@ pub struct GroupCount {
 
 /// Computes distinct groups and their channel counts, preserving first-seen order.
 pub fn group_counts(channels: [Channel]) -> Vec<GroupCount> {
-    let out: Vec<GroupCount> = []
-    let index: Map<str, u64> = Map.new()
+    let t = Tally {}
+    for ch in channels { t.add(ch.group, NO_GROUP) }
+    t.groups
+}
+
+/// `group_counts` for only the films (`is_vod`) or only the live channels.
+pub fn kind_group_counts(channels: [Channel], is_vod: bool) -> Vec<GroupCount> {
+    let t = Tally {}
     for ch in channels {
-        let g = if ch.group.is_empty() { "All Channels" } else { ch.group.clone() }
-        match index.get_cloned(g) {
-            .Some(pos) => out[pos].count += 1
-            .None => {
-                let pos = out.len()
-                index.insert(g.clone(), pos)
-                out.push(GroupCount { name: g, count: 1 })
-            }
+        if ch.is_vod == is_vod { t.add(ch.group, NO_GROUP) }
+    }
+    t.groups
+}
+
+/// Computes distinct series groups and their series counts, preserving first-seen order.
+pub fn series_group_counts(series: [SeriesItem]) -> Vec<GroupCount> {
+    let t = Tally {}
+    for s in series { t.add(s.group, NO_SERIES_GROUP) }
+    t.groups
+}
+
+priv struct Tally {
+    groups: Vec<GroupCount> = []
+    /// Where each group is in `groups`.
+    index: Map<str, u64> = Map.new()
+}
+
+priv fn Tally.add(mut t: Tally, group: str, none: str) {
+    let g = if group.is_empty() { none.clone() } else { group.clone() }
+    match t.index.get_cloned(g) {
+        .Some(pos) => t.groups[pos].count += 1
+        .None => {
+            t.index.insert(g.clone(), t.groups.len())
+            t.groups.push(GroupCount { name: g, count: 1 })
         }
     }
-    out
 }
 
 /// Returns indices into `channels` matching optional group, favorites-only flag, and fuzzy query.
@@ -197,15 +230,7 @@ pub fn filter_channels(
         let ch = channels[idx]
         labels.push("${ch.name} ${ch.group}")
     }
-    let m = fuzzy.Matcher.new(.Smart)
-    let ranked = m.rank_lines(q.clone(), labels.view_of(), 500, .Fuzzy)
-    let out: Vec<u64> = []
-    for r in ranked {
-        if r.index < candidates.len() {
-            out.push(candidates[r.index])
-        }
-    }
-    out
+    ranked_by(q, labels.view_of(), candidates.view_of())
 }
 
 priv fn slice_contains(xs: [str], target: str) -> bool {

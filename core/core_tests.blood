@@ -500,8 +500,8 @@ test "Xtream Codes URL builders and Live/VOD JSON decoders" {
     let ser_cats = parse_xtream_categories("[{\"category_id\":\"5\",\"category_name\":\"Drama\"}]")
     let ser_list = parse_xtream_series("[{\"series_id\":12,\"name\":\"Severance\",\"category_id\":\"5\",\"cover\":\"https://l/s.jpg\",\"plot\":\"Office thriller\",\"rating\":\"8.7\"}]", ser_cats)
     assert ser_list.len() == 1 && ser_list[0].name == "Severance" && ser_list[0].group == "Drama"
-    assert filter_series(ser_list.view_of(), "").len() == 1
-    assert filter_series(ser_list.view_of(), "sever").len() == 1
+    assert filter_series(ser_list.view_of(), "", "").len() == 1
+    assert filter_series(ser_list.view_of(), "", "sever").len() == 1
 
     let sinfo_json = "{\"info\":{\"name\":\"Severance\",\"plot\":\"Office\",\"cover\":\"https://l/s.jpg\"},\"episodes\":{\"2\":[{\"id\":\"201\",\"episode_num\":1,\"title\":\"Hello Ms. Cobel\",\"container_extension\":\"mp4\",\"info\":{\"duration_secs\":3000}}],\"1\":[{\"id\":\"102\",\"episode_num\":2,\"title\":\"Half Loop\",\"container_extension\":\"mkv\"},{\"id\":\"101\",\"episode_num\":1,\"title\":\"Good News\",\"container_extension\":\"mp4\"}]}}"
     let sinfo = parse_xtream_series_info(cfg, "12", sinfo_json)
@@ -663,4 +663,37 @@ test "LAN sync encryption matches an independent X25519/HKDF/AES-GCM vector and 
     for bad in ["", "192.168.1.42:54321", "192.168.1.42/A7K9M2", "192.168.1.42:54321/A7K9", "192.168.1.42:54321/A7K-M2", "u@h:1/A7K9M2"] {
         assert parse_sync_address(bad) is .None
     }
+}
+
+test "groups and filters keep live channels, films and series apart" {
+    // "Movies" is also what core calls films without a category
+    let chs: Vec<Channel> = [
+        Channel { name: "Film channel", url: "l1", group: "Movies" }
+        Channel { name: "News 1", url: "l2", group: "News" }
+        Channel { name: "Loose", url: "l3", group: "" }
+        Channel { name: "Dune", url: "v1", group: "Movies", is_vod: true }
+        Channel { name: "Heat", url: "v2", group: "Movies · Action", is_vod: true }
+        Channel { name: "Ronin", url: "v3", group: "Movies · Action", is_vod: true }
+    ]
+    let live = kind_group_counts(chs.view_of(), false)
+    assert live == [GroupCount { name: "Movies", count: 1 }, GroupCount { name: "News", count: 1 }, GroupCount { name: "All Channels", count: 1 }]
+    assert kind_group_counts(chs.view_of(), true) == [GroupCount { name: "Movies", count: 1 }, GroupCount { name: "Movies · Action", count: 2 }]
+
+    assert filter_kind(chs.view_of(), false, "", "") == [0, 1, 2]
+    assert filter_kind(chs.view_of(), false, "Movies", "") == [0]
+    assert filter_kind(chs.view_of(), true, "Movies", "") == [3]
+    assert filter_kind(chs.view_of(), true, "Movies · Action", "ronin") == [5]
+    // Every group that is listed can be opened, also the one for channels without a group
+    assert filter_kind(chs.view_of(), false, "All Channels", "") == [2]
+
+    let series: Vec<SeriesItem> = [
+        SeriesItem { series_id: "1", name: "Dark", group: "Drama" }
+        SeriesItem { series_id: "2", name: "Loose", group: "" }
+        SeriesItem { series_id: "3", name: "Severance", group: "Drama" }
+    ]
+    assert series_group_counts(series.view_of()) == [GroupCount { name: "Drama", count: 2 }, GroupCount { name: "Series", count: 1 }]
+    assert filter_series(series.view_of(), "", "") == [0, 1, 2]
+    assert filter_series(series.view_of(), "Drama", "") == [0, 2]
+    assert filter_series(series.view_of(), "Series", "") == [1]
+    assert filter_series(series.view_of(), "Drama", "sever") == [2]
 }

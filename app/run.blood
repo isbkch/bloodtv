@@ -1369,7 +1369,7 @@ priv fn support_dir() -> str needs { std.sys.Env } {
     bloodtv.window.support_dir_for(std.sys.Env.var("XDG_DATA_HOME") ?? "", home)
 }
 
-/// Renders a deterministic headless PNG screenshot of a BloodTV screen (`guide`, `player`, `dialog`, `epg`, `float`, `language`).
+/// Renders a deterministic headless PNG screenshot of a BloodTV screen (`guide`, `sections`, `player`, `dialog`, `epg`, `float`, `language`).
 pub fn render_look(page: str, out_path: str, lang: Lang) -> bool needs { ui.WindowHost } {
     let a = App.with_samples()
     a.headless_preview = true
@@ -1430,10 +1430,23 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
         "tvguide" => {
             a.tv_guide_open = true
         }
+        "sections" => {
+            let chs = a.channels.clone()
+            for (genre, name) in [("Action", "Night Train"), ("Action", "Undertow"), ("Classics", "The Long Pier"), ("Documentary", "Salt")] {
+                chs.push(bloodtv.core.Channel { name: name.clone(), url: "http://iptv.example/movie/${name}.mp4", group: "Movies · ${genre}", is_vod: true })
+            }
+            let series: Vec<bloodtv.core.SeriesItem> = []
+            for i in 0..240u64 { series.push(bloodtv.core.SeriesItem { series_id: "${i}", name: "Harbour Lights ${i + 1}", group: if i % 3 == 0 { "Drama" } else { "Comedy" } }) }
+            a.show_playlist("demo", "My IPTV Playlist", move chs, move series)
+            a.hear(.ToggleSection(.Movies))
+        }
         // The smallest window, a big playlist and long names: every line that can wrap does
         "narrow" => {
             let big: Vec<bloodtv.core.Channel> = []
             for i in 0..12_347u64 { big.push(a.channels[i % a.channels.len()].clone()) }
+            for ch in mut big {
+                if ch.group == "Movies" { ch.is_vod = true }
+            }
             big[0].name = "قناة الأخبار العالمية الناطقة باللغة العربية على مدار الساعة HD"
             big[0].group = "الأخبار والبرامج الوثائقية"
             a.set_channels("My IPTV Playlist", move big)

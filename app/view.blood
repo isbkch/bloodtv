@@ -29,6 +29,7 @@ priv fn f_small() -> ui.Font { ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM, ex
 /// Badge type: monospaced, except for Arabic words, whose joined letters it would stretch.
 priv fn f_badge(l: Lang) -> ui.Font { if l == .Ar { f_small() } else { f_mono() } }
 priv fn f_mono() -> ui.Font { ui.Font { size_pt: 11.0, face: ui.FACE_MONO, explicit_face: true } }
+priv fn f_arrow() -> ui.Font { ui.Font { size_pt: 9.0, face: ui.FACE_REGULAR, explicit_face: true } }
 
 /// A button, with its label in display order.
 priv fn button(mut v: ui.View<Msg>, key: str, label: str, style: ui.kit.ButtonStyle, theme: ui.tokens.Theme, move msg: Msg) {
@@ -330,27 +331,19 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
 
         ui.kit.divider_oriented(mut v, "div1", .Horizontal, .Dark)
 
-        // Library filters + Groups
+        // Library filters, then the groups: in sections, or as they are when there is one kind of content.
+        // All of it scrolls, because the smallest window has little room left here.
         v.text("grp_hdr", on_screen(a.t(.Channels)), sec_st)
-        sidebar_item(mut v, a.lang(), "f_all", a.t(.AllChannels), "${a.channels.len()}", a.filter is .All, .SelectFilter(.All))
-        sidebar_item(mut v, a.lang(), "f_fav", a.t(.Favorites), "${a.library.favorites.len()}", a.filter is .Favorites, .SelectFilter(.Favorites))
-        if a.vod_count > 0 {
-            sidebar_item(mut v, a.lang(), "f_vod", a.t(.Movies), "${a.vod_count}", a.filter is .Vod, .SelectFilter(.Vod))
-        }
-        if !a.series.is_empty() {
-            sidebar_item(mut v, a.lang(), "f_ser", a.t(.Series), "${a.series.len()}", a.filter is .Series, .SelectFilter(.Series))
-        }
-
-        v.scroll("groups_scroll", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("groups_scroll_${a.menu_turn}", ui.Box { h: .Fill }) { mut v =>
             v.col("groups_list", ui.Box { gap: 2.0 }) { mut v =>
-                let limit = std.num.min(a.groups.len(), 200)
-                for i in 0..limit {
-                    let g = a.groups[i]
-                    let active = match a.filter {
-                        .Group(name) => name == g.name
-                        _ => false
-                    }
-                    sidebar_item(mut v, a.lang(), "g_${i}", group_text(g.name, a.lang()), "${g.count}", active, .SelectFilter(.Group(g.name.clone())))
+                sidebar_item(mut v, a.lang(), "f_all", a.t(.AllChannels), "${a.channels.len()}", a.filter is .All, .SelectFilter(.All))
+                sidebar_item(mut v, a.lang(), "f_fav", a.t(.Favorites), "${a.library.favorites.len()}", a.filter is .Favorites, .SelectFilter(.Favorites))
+                if a.has_sections() {
+                    draw_section(a, mut v, .Live, a.t(.LiveTv), a.channels.len() - a.vod_count)
+                    draw_section(a, mut v, .Movies, a.t(.Movies), a.vod_count)
+                    draw_section(a, mut v, .Series, a.t(.Series), a.series.len())
+                } else {
+                    draw_groups(a, mut v, if a.groups.is_empty() { .Movies } else { .Live }, 0.0)
                 }
             }
         }
@@ -361,20 +354,60 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// A section of the side menu, with its groups below it while it is open. Nothing when it is empty.
+priv fn draw_section(a: App, mut v: ui.View<Msg>, s: Section, label: str, count: u64) {
+    if count == 0 { return }
+    let is_open = a.open_section == .Some(s)
+    // Closed, it also stands for the group that is showing
+    let active = a.filter == s.filter() || (!is_open && a.filter.section() == .Some(s))
+    let arrow = if is_open { "▼" } else if a.lang() == .Ar { "◄" } else { "►" }
+    let key = match s { .Live => "sec_live", .Movies => "sec_movies", .Series => "sec_series" }
+    menu_item(mut v, a.lang(), key, arrow, 12.0, label, "${count}", active, .ToggleSection(s))
+    if is_open { draw_groups(a, mut v, s, 24.0) }
+}
+
+/// Every group of a section, `inset` further in than the rows that aren't in one.
+priv fn draw_groups(a: App, mut v: ui.View<Msg>, s: Section, inset: f32) {
+    let groups = match s { .Live => a.groups.view_of(), .Movies => a.vod_groups.view_of(), .Series => a.series_groups.view_of() }
+    for i in 0..groups.len() {
+        let g = groups[i]
+        let (key, label, f): (str, str, NavFilter) = match s {
+            .Live => ("g_${i}", group_text(g.name, a.lang()), .Group(g.name.clone()))
+            // The section already says "Movies". The group without that prefix has a key of its own, because its
+            // label can equal another's.
+            .Movies => if g.name.starts_with(MOVIES_PREFIX) {
+                ("m_${i}", g.name[MOVIES_PREFIX.len()..g.name.len()].clone(), .VodGroup(g.name.clone()))
+            } else {
+                ("mg_${i}", group_text(g.name, a.lang()), .VodGroup(g.name.clone()))
+            }
+            .Series => ("s_${i}", g.name.clone(), .SeriesGroup(g.name.clone()))
+        }
+        let active = a.filter == f
+        menu_item(mut v, a.lang(), key, "", inset, label, "${g.count}", active, .SelectFilter(move f))
+    }
+}
+
 /// `msg` must depend only on `key` and `label`.
 priv fn sidebar_item(mut v: ui.View<Msg>, l: Lang, key: str, label: str, badge: str, active: bool, move msg: Msg) {
+    menu_item(mut v, l, key, "", 0.0, label, badge, active, move msg)
+}
+
+/// `sidebar_item` with its label `inset` further in, and `arrow` in that room.
+priv fn menu_item(mut v: ui.View<Msg>, l: Lang, key: str, arrow: str, inset: f32, label: str, badge: str, active: bool, move msg: Msg) {
     let stamp = Stamp {}
     stamp.lang(l)
+    stamp.text(arrow)
+    stamp.num(inset.to_u64())
     stamp.text(label)
     stamp.text(badge)
     stamp.num(if active { 1 } else { 0 })
     if v.begin_memo(key, stamp.h) is .Some(m) {
-        build_sidebar_item(mut v, l, key, label, badge, active, move msg)
+        build_menu_item(mut v, l, key, arrow, inset, label, badge, active, move msg)
         v.end_memo(move m)
     }
 }
 
-priv fn build_sidebar_item(mut v: ui.View<Msg>, l: Lang, key: str, label: str, badge: str, active: bool, move msg: Msg) {
+priv fn build_menu_item(mut v: ui.View<Msg>, l: Lang, key: str, arrow: str, inset: f32, label: str, badge: str, active: bool, move msg: Msg) {
     let st = v.style(ui.Style {
         bg: if active { .Some(c_accent_soft()) } else { .None }
         hover_bg: .Some(if active { c_accent_soft() } else { c_card() })
@@ -387,7 +420,13 @@ priv fn build_sidebar_item(mut v: ui.View<Msg>, l: Lang, key: str, label: str, b
             font: if active { f_heading() } else { f_body() }
             color: .Some(if active { c_text() } else { c_muted() })
         })
-        wrapping_box(mut v, "lbl", label, l, if active { f_heading() } else { f_body() }, if badge.is_empty() || badge.byte(0) <= '9' { 160.0 } else { 90.0 }, lbl_st)
+        if inset > 0.0 {
+            v.row("inset", ui.Box { w: .Fixed { pt: inset } }) { mut v =>
+                if !arrow.is_empty() { v.text("arrow", on_screen(arrow), v.style(ui.Style { font: f_arrow(), color: .Some(c_muted()) })) }
+            }
+        }
+        let room = (if badge.is_empty() || badge.byte(0) <= '9' { 160.0 } else { 90.0 }) - (if inset > 0.0 { inset + 6.0 } else { 0.0 })
+        wrapping_box(mut v, "lbl", label, l, if active { f_heading() } else { f_body() }, room, lbl_st)
         if !badge.is_empty() {
             let b_st = v.style(ui.Style { font: f_badge(l), color: .Some(c_muted()) })
             v.text("cnt", on_screen(badge), b_st)
@@ -406,12 +445,13 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 let h_title = match a.filter {
                     .All => if a.samples { a.t(.TestStreams) } else { a.active_playlist_name.clone() }
                     .Favorites => a.t(.Favorites)
+                    .Live => a.t(.LiveTv)
                     .Vod => a.t(.Movies)
-                    .Series => match a.active_series {
+                    .Series | .SeriesGroup(_) => match a.active_series {
                         .Some(info) if !info.name.is_empty() => info.name.clone()
-                        _ => a.t(.Series)
+                        _ => if a.filter is .SeriesGroup(g) { g.clone() } else { a.t(.Series) }
                     }
-                    .Group(g) => group_text(g, a.lang())
+                    .Group(g) | .VodGroup(g) => group_text(g, a.lang())
                 }
                 let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
                 let room = browser_w(mut v)
@@ -426,7 +466,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 let sub = if a.loading_playlist {
                     a.t(.LoadingPlaylist)
                 } else {
-                    "${a.t(.ChannelCount(a.visible.len()))} · ${a.t(.Engine)}${epg_note}"
+                    "${a.t(if a.on_series() { .SeriesCount(a.shown_count()) } else { .ChannelCount(a.shown_count()) })} · ${a.t(.Engine)}${epg_note}"
                 }
                 let s_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                 let room = browser_w(mut v)
@@ -477,7 +517,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
         }
 
         // Main content: Series browser, 2D TV Guide Timeline, OR paginated channel list
-        if a.filter is .Series {
+        if a.on_series() {
             draw_series_browser(a, mut v)
         } else if a.visible.is_empty() {
             v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
@@ -530,10 +570,10 @@ priv fn draw_pagination(a: App, mut v: ui.View<Msg>) {
     })
     v.row("pager", ui.Box { align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
         let start = a.page * PAGE_SIZE + 1
-        let end = std.num.min((a.page + 1) * PAGE_SIZE, a.visible.len())
+        let end = std.num.min((a.page + 1) * PAGE_SIZE, a.shown_count())
         let info_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
         let room = browser_w(mut v)
-        wrapping(mut v, "pg_info", a.t(.Showing(start, end, a.visible.len(), a.page + 1, pages)), a.lang(), f_small(), room - 200.0, info_st)
+        wrapping(mut v, "pg_info", a.t(.Showing(start, end, a.shown_count(), a.page + 1, pages)), a.lang(), f_small(), room - 200.0, info_st)
         v.row("pg_btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
             if a.page > 0 {
                 button(mut v, "pg_prev", a.t(.Previous), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SetPage(a.page - 1))
@@ -1369,15 +1409,16 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
         v.col("ser_empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
             let m_st = v.style(ui.Style { font: f_heading(), color: .Some(c_muted()) })
             let room = browser_w(mut v)
-            wrapping(mut v, "ser_empty_lbl", a.t(.NoSeries), a.lang(), f_heading(), room, m_st)
+            wrapping(mut v, "ser_empty_lbl", a.t(if a.search.is_empty() { .NoSeries } else { .NoMatch(a.search.clone()) }), a.lang(), f_heading(), room, m_st)
         }
         return
     }
 
-    let lim = std.num.min(a.visible_series.len(), PAGE_SIZE)
+    let start = a.page * PAGE_SIZE
+    let end = std.num.min(start + PAGE_SIZE, a.visible_series.len())
     v.scroll("ser_scroll", ui.Box { h: .Fill }) { mut v =>
         v.col("ser_list", ui.Box { gap: 6.0 }) { mut v =>
-            for i in 0..lim {
+            for i in start..end {
                 let s_idx = a.visible_series[i]
                 if s_idx >= a.series.len() { continue }
                 let s = a.series[s_idx]
@@ -1413,6 +1454,9 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                         v.text("ser_tag_t", on_screen(tag), pt)
                     }
                 }
+            }
+            if a.page_count() > 1 {
+                draw_pagination(a, mut v)
             }
         }
     }
