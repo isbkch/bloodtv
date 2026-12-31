@@ -160,6 +160,8 @@ Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android
 adb install -r BloodTV-0.8.3-android-tv-arm64.apk
 ```
 
+To add a playlist from a USB drive or the device's storage, choose the file under **+ Source**, or open it in a file manager app and pick BloodTV. Many TVs only offer the second way. BloodTV keeps its own copy, so the drive can be removed.
+
 To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 21):
 
 ```sh
@@ -314,8 +316,9 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 
 #### `v0.6.0` — Playback Hardening & Native Polish
 - [ ] **macOS `AudioToolbox` audio fallback** for MPEG-TS feeds using `MP2` / `AC3` / `DTS` (keeping zero external dylibs)
-- [ ] **MPEG-TS 33-bit PTS wrap-around & exponential-backoff reconnects** for 24/7 live streams
-- [ ] **Android TV in-player Quick Channel Zap mini-guide**, local `.m3u` USB/storage import, and emulator/device UI tests
+- [x] **MPEG-TS 33-bit PTS wrap-around & backoff reconnects** for 24/7 live streams (Mac and Android TV)
+- [x] **Android TV in-player Quick Channel Zap mini-guide** and emulator/device UI tests
+- [x] **Android TV local `.m3u` import** from USB or storage
 - [x] **macOS AirPlay (`AVRoutePickerView`)**
 - [ ] Drag-and-drop `.m3u` window support
 
@@ -333,7 +336,7 @@ Whether you write **Blood**, **Kotlin / Jetpack Compose**, **C / JNI**, or **mac
 1. **Pick an item above or open an issue** at [github.com/isbkch/bloodtv/issues](https://github.com/isbkch/bloodtv/issues) to share ideas, report stream/EPG parsing edge cases, or claim a milestone task.
 2. **Fork, branch, and run the checks** before opening a Pull Request:
    - Blood changes: `blood check && ./scripts/coverage` (must stay **≥ 90%** LLVM PGO function coverage).
-   - Android TV changes: `./scripts/build_android`.
+   - Android TV changes: `./scripts/build_android` and, with an arm64 emulator or device, `./scripts/test_android`.
 3. **Test on real hardware:** Feedback from Nvidia Shield TV, Google TV Streamer, Android TV boxes, and real-world M3U/Xtream/XMLTV feeds is especially valuable.
 
 #### Contribute with an AI Coding Agent (Gemini, Claude, Codex, etc.)

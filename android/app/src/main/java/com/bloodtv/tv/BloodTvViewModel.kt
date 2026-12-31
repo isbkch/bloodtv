@@ -89,10 +89,15 @@ data class BloodTvUiState(
     val showEpgDialog: Boolean = false,
     val showSyncDialog: Boolean = false,
     val showLanguageDialog: Boolean = false,
-)
+) {
+    /** The channels that previous, next and the mini-guide move through. */
+    fun zapList(): List<Channel> =
+        if (visibleIndices.isEmpty()) channels else visibleIndices.mapNotNull { channels.getOrNull(it) }
+}
 
 class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("bloodtv_prefs", Context.MODE_PRIVATE)
+    private val localPlaylists = LocalPlaylists(app)
     private val _state = MutableStateFlow(BloodTvUiState())
     val state: StateFlow<BloodTvUiState> = _state.asStateFlow()
 
@@ -102,6 +107,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     private var epgJob: Job? = null
     private var seriesJob: Job? = null
     private var filterJob: Job? = null
+    private var importJob: Job? = null
 
     init {
         val ver = runCatching { NativeCore.version() }.getOrDefault("0.8.3")
@@ -286,7 +292,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun exportBackupToFile(): String {
         val s = _state.value
         val plArr = JSONArray()
-        for (src in s.sources) {
+        // A playlist from a file isn't on the device the backup goes to.
+        for (src in s.sources.filterNot { it.isFile }) {
             plArr.put(JSONObject().apply {
                 put("name", src.name)
                 put("location", src.location)
@@ -386,11 +393,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun zapChannel(delta: Int) {
         val s = _state.value
         val cur = s.activeChannel ?: return
-        val pool = if (s.visibleIndices.isNotEmpty()) {
-            s.visibleIndices.mapNotNull { s.channels.getOrNull(it) }
-        } else {
-            s.channels
-        }
+        val pool = s.zapList()
         if (pool.isEmpty()) return
         val idx = pool.indexOfFirst { it.url == cur.url }.let { if (it < 0) 0 else it }
         val nextIdx = (idx + delta + pool.size) % pool.size
@@ -409,6 +412,30 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         }
         _state.update { it.copy(showAddDialog = false) }
         loadSource(idx)
+    }
+
+    /** Adds the playlist in a file that the user chose here or opened from another app. */
+    fun importPlaylistFile(uri: Uri, name: String = "") {
+        importJob?.cancel()
+        importJob = viewModelScope.launch {
+            val label = name.trim().ifEmpty {
+                withContext(Dispatchers.IO) { localPlaylists.nameOf(uri) }.ifEmpty { defaultName(R.string.default_m3u_name) }
+            }
+            _state.update {
+                it.copy(showAddDialog = false, activeChannel = null, loading = true, status = UiText.of(R.string.loading, label))
+            }
+            inBackground {
+                val bytes = localPlaylists.read(uri)
+                if (NativeCore.parseM3u(bytes).channels.isEmpty()) throw UiException(UiText.of(R.string.error_no_channels))
+                localPlaylists.save(uri, bytes)
+            }.onSuccess { copy ->
+                loadSource(upsertSource(SavedSource(name = label, location = copy, isFile = true)))
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(loading = false, status = UiText.of(R.string.source_failed, label, explain(err)))
+                }
+            }
+        }
     }
 
     fun addXtreamSource(name: String, server: String, username: String, password: String) {
@@ -432,8 +459,9 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun removeSource(index: Int) {
         val current = _state.value.sources.toMutableList()
         if (index !in current.indices) return
-        current.removeAt(index)
+        val removed = current.removeAt(index)
         saveSources(current)
+        if (removed.isFile) localPlaylists.delete(removed.location)
         val nextActive = when {
             current.isEmpty() -> -1
             _state.value.activeSourceIndex == index -> 0
@@ -508,7 +536,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                     val seriesList = NativeCore.parseXtreamSeries(seriesCats, seriesRaw)
                     Pair(payload, seriesList)
                 } else {
-                    val raw = httpGetBytes(src.location)
+                    val raw = if (src.isFile) localPlaylists.load(src.location) else httpGetBytes(src.location)
                     Pair(NativeCore.parseM3u(raw), emptyList<SeriesItem>())
                 }
             }
@@ -633,6 +661,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                         isXtream = o.optBoolean("is_xtream", false),
                         username = o.optString("username", ""),
                         password = o.optString("password", ""),
+                        isFile = o.optBoolean("is_file", false),
                     )
                 )
             }
@@ -648,6 +677,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 put("is_xtream", s.isXtream)
                 put("username", s.username)
                 put("password", s.password)
+                put("is_file", s.isFile)
             })
         }
         prefs.edit().putString("sources_json", arr.toString()).apply()

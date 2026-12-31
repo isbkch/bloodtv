@@ -43,10 +43,12 @@
     <string name="add_favorite">\u200F☆ إضافة إلى المفضلة</string>
     <string name="stream_error">خطأ في البث</string>
     <string name="retry_stream">إعادة محاولة البث</string>
+    <string name="reconnecting">جارٍ إعادة الاتصال…</string>
     <string name="play">تشغيل</string>
     <string name="pause">إيقاف مؤقت</string>
     <string name="previous_channel">القناة السابقة</string>
     <string name="next_channel">القناة التالية</string>
+    <string name="channels">القنوات</string>
     <string name="retry">إعادة المحاولة</string>
     <string name="audio">الصوت</string>
     <string name="audio_is">الصوت: %1$s</string>
@@ -60,6 +62,8 @@
     <string name="playlist_name">اسم قائمة التشغيل (اختياري)</string>
     <string name="m3u_url">رابط M3U / M3U8</string>
     <string name="epg_url">رابط XMLTV EPG (اختياري)</string>
+    <string name="choose_file">اختر ملفًا (USB أو التخزين)</string>
+    <string name="file_help">لاستخدام قائمة تشغيل من USB، افتحها في تطبيق لإدارة الملفات واختر BloodTV.</string>
     <string name="server_url">رابط الخادم (\u2068http://host:port\u2069)</string>
     <string name="username">اسم المستخدم</string>
     <string name="password">كلمة المرور</string>
@@ -111,4 +115,7 @@
     <string name="error_network">خطأ في الشبكة</string>
     <string name="error_address">العنوان غير صالح، يجب أن يبدأ بـ \u2068http://\u2069 أو \u2068https://\u2069</string>
     <string name="error_reply">رد غير متوقع من الخادم</string>
+    <string name="error_file">تعذّرت قراءة الملف</string>
+    <string name="error_file_size">الملف أكبر من أن يكون قائمة تشغيل</string>
+    <string name="error_no_channels">لا توجد قنوات في هذا الملف</string>
 </resources>

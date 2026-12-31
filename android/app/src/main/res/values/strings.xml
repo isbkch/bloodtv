@@ -44,10 +44,12 @@
     <string name="add_favorite">☆ Favorite</string>
     <string name="stream_error">Stream Error</string>
     <string name="retry_stream">Retry Stream</string>
+    <string name="reconnecting">Reconnecting…</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="previous_channel">Prev Ch</string>
     <string name="next_channel">Next Ch</string>
+    <string name="channels">Channels</string>
     <string name="retry">Retry</string>
     <string name="audio">Audio</string>
     <string name="audio_is">Audio: %1$s</string>
@@ -61,6 +63,8 @@
     <string name="playlist_name">Playlist Name (optional)</string>
     <string name="m3u_url">M3U / M3U8 URL</string>
     <string name="epg_url">XMLTV EPG URL (optional)</string>
+    <string name="choose_file">Choose a file (USB or storage)</string>
+    <string name="file_help">To use a playlist from USB, open it in a file manager app and choose BloodTV.</string>
     <string name="server_url">Server URL (http://host:port)</string>
     <string name="username">Username</string>
     <string name="password">Password</string>
@@ -112,4 +116,7 @@
     <string name="error_network">network error</string>
     <string name="error_address">not a valid web address (http:// or https://)</string>
     <string name="error_reply">unexpected reply from the server</string>
+    <string name="error_file">couldn\'t read the file</string>
+    <string name="error_file_size">the file is too big for a playlist</string>
+    <string name="error_no_channels">no channels in this file</string>
 </resources>

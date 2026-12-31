@@ -196,6 +196,10 @@ jobs:
       - name: Cross-compile core_ffi & build Android TV APK
         run: ./scripts/build_android
 
+      # The runners' emulators are x86_64 and Blood compiles for arm64 only, so scripts/test_android runs on a Mac.
+      - name: Run Android unit tests & compile the emulator tests
+        run: cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon
+
       - name: Verify Android TV build artifacts
         run: |
           set -euo pipefail

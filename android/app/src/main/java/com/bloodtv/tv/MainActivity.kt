@@ -1,19 +1,24 @@
 package com.bloodtv.tv
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.annotation.OptIn
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,6 +43,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -53,17 +59,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -71,17 +70,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val BgCanvas = Color(0xFF0B0C10)
-private val BgPanel = Color(0xFF12151E)
-private val BgCard = Color(0xFF181C28)
-private val BgCardFocused = Color(0xFF251A22)
-private val Crimson = Color(0xFFDC2626)
-private val CrimsonSoft = Color(0x33DC2626)
-private val TextPrimary = Color(0xFFF8FAFC)
-private val TextMuted = Color(0xFF94A3B8)
-private val BorderSubtle = Color(0xFF232838)
+internal val BgCanvas = Color(0xFF0B0C10)
+internal val BgPanel = Color(0xFF12151E)
+internal val BgCard = Color(0xFF181C28)
+internal val BgCardFocused = Color(0xFF251A22)
+internal val Crimson = Color(0xFFDC2626)
+internal val CrimsonSoft = Color(0x33DC2626)
+internal val TextPrimary = Color(0xFFF8FAFC)
+internal val TextMuted = Color(0xFF94A3B8)
+internal val BorderSubtle = Color(0xFF232838)
 
 class MainActivity : ComponentActivity() {
+    private val vm: BloodTvViewModel by viewModels()
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLanguage.wrap(newBase))
     }
@@ -91,14 +92,28 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             BloodTvTheme {
-                BloodTvApp(onLanguageChanged = ::recreate)
+                BloodTvApp(onLanguageChanged = ::recreate, vm)
             }
         }
+        // Not again when the language changes or the system restores the app.
+        if (savedInstanceState == null) openFile(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFile(intent)
+    }
+
+    /** A playlist that a file manager opens with BloodTV. */
+    private fun openFile(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val uri = intent.data ?: return
+        if (uri.scheme == "content") vm.importPlaylistFile(uri)
     }
 }
 
 @Composable
-private fun BloodTvTheme(content: @Composable () -> Unit) {
+internal fun BloodTvTheme(content: @Composable () -> Unit) {
     val scheme = darkColorScheme(
         primary = Crimson,
         onPrimary = Color.White,
@@ -123,7 +138,7 @@ private fun codeStyle(): TextStyle =
     LocalTextStyle.current.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left)
 
 @Composable
-private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = viewModel()) {
+private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel) {
     val state by vm.state.collectAsState()
     val screens = rememberSaveableStateHolder()
 
@@ -147,6 +162,9 @@ private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = vie
                 onToggleFavorite = { vm.toggleFavorite(playing.url) },
                 onZapPrev = { vm.zapChannel(-1) },
                 onZapNext = { vm.zapChannel(1) },
+                channels = remember(state.visibleIndices, state.channels) { state.zapList() },
+                nowTitle = { state.epg.entries[it.epgKey()]?.nowNext?.now?.title },
+                onPick = { vm.playChannel(it) },
             )
         } else {
             // The player replaces this screen, which would otherwise come back scrolled to the top
@@ -159,6 +177,7 @@ private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = vie
             AddSourceDialog(
                 onDismiss = { vm.openAddDialog(false) },
                 onAddM3u = { name, url, epg -> vm.addM3uSource(name, url, epg) },
+                onAddFile = { name, uri -> vm.importPlaylistFile(uri, name) },
                 onAddXtream = { name, server, user, pass ->
                     vm.addXtreamSource(name, server, user, pass)
                 },
@@ -895,9 +914,8 @@ private fun TvGuideTimeline(state: BloodTvUiState, onPlay: (Channel) -> Unit) {
     }
 }
 
-@OptIn(UnstableApi::class)
 @Composable
-private fun PlayerScreen(
+internal fun PlayerScreen(
     channel: Channel,
     epgEntry: EpgEntry?,
     isFavorite: Boolean,
@@ -907,49 +925,41 @@ private fun PlayerScreen(
     onToggleFavorite: () -> Unit,
     onZapPrev: () -> Unit,
     onZapNext: () -> Unit,
+    channels: List<Channel> = emptyList(),
+    nowTitle: (Channel) -> String? = { null },
+    onPick: (Channel) -> Unit = {},
 ) {
     val context = LocalContext.current
     var showOsd by remember { mutableStateOf(true) }
     var osdNonce by remember { mutableIntStateOf(0) }
+    var showGuide by remember { mutableStateOf(false) }
+    val openGuide = {
+        showGuide = channels.isNotEmpty()
+        if (showGuide) showOsd = false
+    }
     var isPlaying by remember { mutableStateOf(true) }
-    var playbackError by remember { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var audioTracks by remember { mutableStateOf<List<Pair<String, TrackSelectionOverride>>>(emptyList()) }
     var subtitleTracks by remember { mutableStateOf<List<Pair<String, TrackSelectionOverride?>>>(emptyList()) }
-    var audioIndex by remember { mutableIntStateOf(0) }
-    var subIndex by remember { mutableIntStateOf(0) }
 
+    val scope = rememberCoroutineScope()
     val exoPlayer = remember(channel.url, reloadNonce) {
-        val headers = mutableMapOf<String, String>()
-        if (channel.referrer.isNotBlank()) headers["Referer"] = channel.referrer
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setUserAgent(channel.userAgent.ifBlank { "BloodTV/0.8.3 (Android TV)" })
-            .setDefaultRequestProperties(headers)
-        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
-
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build()
-            .apply {
-                setMediaItem(MediaItem.fromUri(channel.url))
-                if (channel.isVod && initialResumeMs >= 5_000L) {
-                    seekTo(initialResumeMs)
-                }
-                playWhenReady = true
-                prepare()
-            }
+        channelPlayer(context, channel).apply {
+            if (channel.isVod && initialResumeMs >= 5_000L) seekTo(initialResumeMs)
+        }
+    }
+    val connection = remember(exoPlayer) { LiveConnection(exoPlayer, live = !channel.isVod, scope) }
+    val playbackError = connection.failure
+    var audioIndex by remember(exoPlayer) { mutableIntStateOf(0) }
+    var subIndex by remember(exoPlayer) { mutableIntStateOf(0) }
+    LaunchedEffect(playbackError) {
+        if (playbackError != null) showOsd = true
     }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                playbackError = error.errorCodeName + (error.message?.let { ": $it" } ?: "")
-                showOsd = true
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -975,12 +985,14 @@ private fun PlayerScreen(
             }
         }
         exoPlayer.addListener(listener)
+        // Here and not where the player is made: by now the last channel's player has hung up.
+        connection.open()
         onDispose {
             if (channel.isVod) {
                 onSaveResume(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             }
             exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            connection.close()
         }
     }
 
@@ -1004,30 +1016,66 @@ private fun PlayerScreen(
         }
     }
 
+    // Keys reach the player only while something in it has focus.
+    val picture = remember { FocusRequester() }
+    val mainControl = remember { FocusRequester() }
+    LaunchedEffect(showOsd, showGuide, playbackError != null) {
+        if (showOsd) mainControl.requestFocus() else if (!showGuide) picture.requestFocus()
+    }
+    val towardGuide = if (LocalLayoutDirection.current == LayoutDirection.Rtl) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+    // The key that brought the controls or the guide up: its release mustn't press what then has focus.
+    var wakeKey by remember { mutableIntStateOf(KeyEvent.KEYCODE_UNKNOWN) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { ev ->
+                val code = ev.nativeKeyEvent.keyCode
                 if (ev.type == KeyEventType.KeyDown) {
-                    showOsd = true
-                    osdNonce++
-                    when (ev.nativeKeyEvent.keyCode) {
+                    val woke = !showOsd && !showGuide
+                    if (!showGuide) {
+                        showOsd = true
+                        osdNonce++
+                    }
+                    when (code) {
+                        // Google's Android TV keeps this key for its own guide; other systems pass it on.
+                        KeyEvent.KEYCODE_GUIDE -> {
+                            if (showGuide) showGuide = false else openGuide()
+                            true
+                        }
                         KeyEvent.KEYCODE_CHANNEL_UP -> { onZapNext(); true }
                         KeyEvent.KEYCODE_CHANNEL_DOWN -> { onZapPrev(); true }
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             true
                         }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (woke) {
+                                wakeKey = code
+                                if (code == towardGuide) openGuide()
+                            }
+                            // Held down, it repeats.
+                            wakeKey == code
+                        }
                         else -> false
                     }
+                } else if (code == wakeKey) {
+                    wakeKey = KeyEvent.KEYCODE_UNKNOWN
+                    true
                 } else {
                     false
                 }
             }
-            .clickable {
-                showOsd = !showOsd
-                osdNonce++
+            .focusRequester(picture)
+            .focusable(enabled = !showOsd && !showGuide)
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    if (showGuide) showGuide = false else showOsd = !showOsd
+                    osdNonce++
+                }
             }
     ) {
         AndroidView(
@@ -1044,6 +1092,33 @@ private fun PlayerScreen(
             update = { view -> view.player = exoPlayer },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (connection.reconnecting) {
+            Text(
+                text = words(R.string.reconnecting),
+                color = TextPrimary,
+                fontSize = 16.sp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xDD12151E))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            )
+        }
+
+        if (showGuide) {
+            MiniGuide(
+                channels = channels,
+                current = channel,
+                nowTitle = nowTitle,
+                onPick = {
+                    showGuide = false
+                    onPick(it)
+                },
+                onClose = { showGuide = false },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
 
         if (showOsd) {
             // Top Gradient + Channel & EPG Bar
@@ -1092,10 +1167,11 @@ private fun PlayerScreen(
                 ) {
                     Text(words(R.string.stream_error), color = Crimson, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text(playbackError ?: "", color = TextMuted, fontSize = 13.sp)
+                    Text(
+                        playbackError.errorCodeName + (playbackError.message?.let { ": $it" } ?: ""),
+                        color = TextMuted, fontSize = 13.sp)
                     Spacer(Modifier.height(14.dp))
-                    TvActionButton(words(R.string.retry_stream), true, onClick = {
-                        playbackError = null
+                    TvActionButton(words(R.string.retry_stream), true, Modifier.focusRequester(mainControl), onClick = {
                         reloadNonce++
                     })
                 }
@@ -1116,6 +1192,7 @@ private fun PlayerScreen(
                 TvActionButton(
                     label = words(if (isPlaying) R.string.pause else R.string.play),
                     accent = true,
+                    modifier = if (playbackError == null) Modifier.focusRequester(mainControl) else Modifier,
                     onClick = {
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         osdNonce++
@@ -1123,8 +1200,8 @@ private fun PlayerScreen(
                 )
                 TvActionButton(words(R.string.previous_channel), false, onClick = onZapPrev)
                 TvActionButton(words(R.string.next_channel), false, onClick = onZapNext)
+                if (channels.isNotEmpty()) TvActionButton(words(R.string.channels), false, onClick = openGuide)
                 TvActionButton(words(R.string.retry), false, onClick = {
-                    playbackError = null
                     reloadNonce++
                 })
 
@@ -1251,9 +1328,10 @@ private fun TvActionButton(
 }
 
 @Composable
-private fun AddSourceDialog(
+internal fun AddSourceDialog(
     onDismiss: () -> Unit,
     onAddM3u: (String, String, String) -> Unit,
+    onAddFile: (String, Uri) -> Unit,
     onAddXtream: (String, String, String, String) -> Unit,
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0 = M3U, 1 = Xtream
@@ -1263,6 +1341,11 @@ private fun AddSourceDialog(
     var xtServer by remember { mutableStateOf("") }
     var xtUser by remember { mutableStateOf("") }
     var xtPass by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val chooseFile = remember { LocalPlaylists.choose(context) }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.data?.let { onAddFile(name, it) }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1300,6 +1383,13 @@ private fun AddSourceDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (chooseFile != null) {
+                        TvActionButton(words(R.string.choose_file), false, Modifier.fillMaxWidth()) {
+                            chooser.launch(chooseFile)
+                        }
+                    } else {
+                        Text(words(R.string.file_help), color = TextMuted, fontSize = 12.sp)
+                    }
                 } else {
                     OutlinedTextField(
                         value = xtServer,

@@ -57,10 +57,12 @@ data class EpgResponse(
 
 data class SavedSource(
     val name: String,
+    /** A web address, or the name of a copy in [LocalPlaylists] when [isFile]. */
     val location: String,
     val isXtream: Boolean = false,
     val username: String = "",
     val password: String = "",
+    val isFile: Boolean = false,
 )
 
 data class SeriesItem(
