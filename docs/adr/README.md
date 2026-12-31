@@ -33,3 +33,4 @@ the code and commit history at `f5ffc3e`.
 | [0021](0021-order-arabic-text-in-the-app-on-windows.md) | Put Arabic text in display order inside the app on Windows | 2026-12-29 |
 | [0022](0022-limit-reconnects-by-failures-in-a-row.md) | Limit reconnects by failures in a row, not in total | 2026-12-31 |
 | [0023](0023-copy-local-playlists-on-android.md) | Import local playlists on Android with the system picker, and keep a copy | 2026-12-31 |
+| [0024](0024-sign-android-releases-with-a-release-key.md) | Sign Android releases with a release key that the debug key approved | 2026-12-31 |

@@ -18,7 +18,7 @@ blood test --list
 
 ./scripts/coverage               # blood test + PGO coverage; fails under 90% function coverage
 ./scripts/bundle                 # build/BloodTV.app, ad-hoc signed (--dmg to package)
-./scripts/build_android          # cross-compiles core_ffi, then builds the release APK into build/
+./scripts/build_android          # cross-compiles core_ffi, then builds the release APK into build/ (-dev.apk without the release key)
 ./scripts/test_android           # Android UI and playback tests on an arm64 emulator or device (CI only compiles them)
 ./scripts/setup_linux_deps       # Linux only (sudo): Clang >= 19, dev packages, mpv, wgpu-native v29
 ./scripts/bundle_linux           # Linux tarball + .deb into build/
@@ -101,4 +101,5 @@ A build fails if a symbol marked `@target(os: …)` for another system is reacha
 - Coverage is measured by a separate harness, `tools/cov/main.blood`, not by the `*_tests.blood` files. New functions need a call there as well as a test.
 - The version is hardcoded in several places. For a bump, run `git grep` for the old version; it appears in `scripts/`, `core_ffi/ffi.blood` and its test, `tools/cov/main.blood`, the Android Gradle and Kotlin files (also raise `versionCode`), and the README and its release badge.
 - After publishing a GitHub release, run `scripts/update_tap <version>` to update the Homebrew cask in `isbkch/homebrew-tap`. It needs the release's macOS `.zip` and `SHA256SUMS.txt`.
+- Published Android APKs are signed with the release key by `scripts/build_android` (see `docs/adr/0024-sign-android-releases-with-a-release-key.md`). Never publish a `-dev.apk`, commit the key or change `android/release-key.lineage`: installed copies would stop updating.
 - The in-app updater (`app/update.blood`) accepts only builds matching the pinned bundle identifier and Developer ID team, so changing either breaks updates for installed copies.

@@ -205,4 +205,4 @@ jobs:
           set -euo pipefail
           test -s android/app/src/main/jniLibs/arm64-v8a/libbloodtv_core.so
           test -s android/app/src/main/cpp/bloodtv_core.h
-          ls -lh build/BloodTV-*-android-tv-arm64.apk
+          ls -lh build/BloodTV-*-android-tv-arm64-dev.apk

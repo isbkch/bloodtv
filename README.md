@@ -169,6 +169,8 @@ To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 
 ./scripts/build_android
 ```
 
+This gives `build/BloodTV-<version>-android-tv-arm64-dev.apk`, signed with your own debug key. Android won't install it over a published BloodTV, so uninstall that one first. APKs published after v0.9.0 are signed with BloodTV's release key. They install over v0.4.0 to v0.9.0 and keep your playlists and favorites, but going back to one of those versions means uninstalling first.
+
 ---
 
 ## Build From Source
@@ -325,10 +327,10 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 
 #### `v1.0.0` — Production Release
 - [x] **Apple Developer ID signing & notarization** (removes the `xattr -cr` Gatekeeper step on macOS)
-- [ ] **Dedicated Android release keystore** for seamless in-place APK upgrades
+- [x] **Dedicated Android release keystore** for seamless in-place APK upgrades
 - [x] **GitHub Actions CI/CD** running `blood check`, `blood test`, `./scripts/coverage` (≥90% gate), and `./scripts/build_android` on every PR and tag
 - [x] **In-app updates on macOS** via GitHub Releases
-- [ ] **In-app updates on Android TV** (needs the dedicated release keystore)
+- [ ] **In-app updates on Android TV**
 
 ### How to Collaborate
 
