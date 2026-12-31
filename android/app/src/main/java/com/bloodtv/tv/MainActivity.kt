@@ -212,7 +212,7 @@ internal fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel) {
                 stage = state.update,
                 installed = state.installedVersion,
                 checksAtLaunch = state.updateCheckAtLaunch,
-                mustAllow = !context.packageManager.canRequestPackageInstalls(),
+                allowNote = Updates.allowNote(context),
                 notes = remember(page) { page?.let { Updates.page(context, it) } },
                 onNotes = { page -> runCatching { context.startActivity(page) }.getOrNull() },
                 onInstall = { vm.installUpdate() },

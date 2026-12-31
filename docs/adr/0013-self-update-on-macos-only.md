@@ -12,7 +12,7 @@ On macOS, fetch the latest GitHub release and replace the running app only if th
 
 ## Status
 
-Accepted
+Accepted for macOS, Windows and Linux. Android TV updates itself too since [0025](0025-update-in-place-on-android.md).
 
 ## Consequences
 

@@ -1,6 +1,7 @@
 package com.bloodtv.tv
 
 import android.content.Intent
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,13 +20,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** [mustAllow]: Android will first ask to let BloodTV install apps. [notes] is null where nothing can open the page. */
+/** [allowNote] is about allowing installs from BloodTV. [notes] is null where nothing can open the page. */
 @Composable
 internal fun UpdateDialog(
     stage: UpdateStage,
     installed: String,
     checksAtLaunch: Boolean,
-    mustAllow: Boolean,
+    @StringRes allowNote: Int?,
     notes: Intent?,
     onNotes: (Intent) -> Unit,
     onInstall: () -> Unit,
@@ -59,8 +60,8 @@ internal fun UpdateDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.width(420.dp)) {
                 Text(detail, fontSize = 14.sp)
-                if (stage is UpdateStage.Available && mustAllow) {
-                    Text(words(R.string.update_must_allow), color = TextMuted, fontSize = 12.sp)
+                if (stage is UpdateStage.Available && allowNote != null) {
+                    Text(words(allowNote), color = TextMuted, fontSize = 12.sp)
                 }
                 TvActionButton(
                     label = words(if (checksAtLaunch) R.string.auto_check_on else R.string.auto_check_off),

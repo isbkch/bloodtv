@@ -129,6 +129,7 @@
     <string name="update_available">يتوفر BloodTV %1$s</string>
     <string name="update_keeps_data">لديك الإصدار %1$s. تبقى قوائم التشغيل والمفضلة كما هي.</string>
     <string name="update_must_allow">سيطلب منك Android أولًا السماح بالتثبيت من BloodTV.</string>
+    <string name="update_cannot_allow">لا توجد على هذا الجهاز شاشة للسماح بالتثبيت من BloodTV. ثبّت الإصدار الجديد من GitHub بدلًا من ذلك.</string>
     <string name="downloading_update">جارٍ تنزيل BloodTV %1$s...</string>
     <string name="downloading_help">يمكنك إغلاق هذه النافذة ومتابعة المشاهدة. لتثبيت التحديث لاحقًا، اختره من القائمة الجانبية.</string>
     <string name="update_failed">تعذّر التحديث</string>

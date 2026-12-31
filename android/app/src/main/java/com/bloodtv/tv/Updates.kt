@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
@@ -103,9 +104,20 @@ class Updates(
         /** Opens a web page, or null where no app can: many TVs have only a stub that says so. */
         fun page(context: Context, url: String): Intent? {
             val ask = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
-            val found = context.packageManager.queryIntentActivities(ask, 0)
-            return ask.takeIf { found.any { !it.activityInfo.packageName.endsWith("frameworkpackagestubs") } }
+            return ask.takeIf { opens(context, it) }
         }
+
+        /** What to tell the user about allowing installs from BloodTV, or null once they are allowed. */
+        fun allowNote(context: Context): Int? {
+            if (context.packageManager.canRequestPackageInstalls()) return null
+            val ask = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            // Without that screen, Android's installer closes again and says nothing.
+            return if (opens(context, ask)) R.string.update_must_allow else R.string.update_cannot_allow
+        }
+
+        private fun opens(context: Context, ask: Intent): Boolean =
+            context.packageManager.queryIntentActivities(ask, 0)
+                .any { !it.activityInfo.packageName.endsWith("frameworkpackagestubs") }
     }
 }
 

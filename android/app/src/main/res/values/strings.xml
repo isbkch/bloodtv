@@ -130,6 +130,7 @@
     <string name="update_available">BloodTV %1$s Is Available</string>
     <string name="update_keeps_data">You have %1$s. Your playlists and favorites stay as they are.</string>
     <string name="update_must_allow">Android will first ask you to allow installs from BloodTV.</string>
+    <string name="update_cannot_allow">This device has no screen to allow installs from BloodTV. Install the new version from GitHub instead.</string>
     <string name="downloading_update">Downloading BloodTV %1$s...</string>
     <string name="downloading_help">You can close this and keep watching. To install the update later, choose it in the side menu.</string>
     <string name="update_failed">Couldn\'t Update</string>
