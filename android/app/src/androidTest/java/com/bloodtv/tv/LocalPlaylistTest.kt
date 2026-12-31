@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -21,6 +22,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.CountDownLatch
 
 /** Opens playlists that belong to another app, [TestFiles], the way a file manager hands them over. */
 class LocalPlaylistTest {
@@ -29,17 +31,20 @@ class LocalPlaylistTest {
 
     private val app = InstrumentationRegistry.getInstrumentation().targetContext
     private val copies = File(app.filesDir, "playlists")
+    private val prefs = app.getSharedPreferences("bloodtv_prefs", Context.MODE_PRIVATE)
+    private val server = StreamServer()
     private var activity: ActivityScenario<MainActivity>? = null
 
     @Before
     fun startEmpty() {
-        app.getSharedPreferences("bloodtv_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        prefs.edit().clear().commit()
         copies.deleteRecursively()
     }
 
     @After
     fun tearDown() {
         activity?.close()
+        server.close()
     }
 
     private fun playlist(vararg names: String) =
@@ -56,6 +61,13 @@ class LocalPlaylistTest {
     private fun open(uri: Uri) {
         activity?.close()
         activity = ActivityScenario.launch(view(uri))
+    }
+
+    /** Playlists from the web that were added earlier, the first of them active. */
+    private fun saved(vararg names: String) {
+        val all = JSONArray()
+        for (name in names) all.put(JSONObject().put("name", name).put("location", server.url("/$name.m3u")))
+        prefs.edit().putString("sources_json", all.toString()).putInt("active_source", 0).commit()
     }
 
     private fun <T> vm(work: (BloodTvViewModel) -> T): T {
@@ -131,21 +143,64 @@ class LocalPlaylistTest {
         assertTrue(copies.list().isNullOrEmpty())
 
         val gone = Uri.parse("content://com.bloodtv.tv.test.files/unplugged.m3u")
-        vm { it.importPlaylistFile(gone) }
+        vm { it.importPlaylistFile(gone, epgUrl = server.url("/guide.xml")) }
         waitFor("the reason") { !it.loading && status().contains(app.words(R.string.error_file)) }
         assertTrue(state().sources.isEmpty())
+        assertEquals("", state().epgUrl)
+    }
+
+    @Test
+    fun theReasonOutlastsAPlaylistThatIsStillLoading() {
+        val web = CountDownLatch(1)
+        val guide = CountDownLatch(1)
+        server.pages["/Web.m3u"] = { web.await(); playlist("One") }
+        server.pages["/guide.xml"] = { guide.await(); "<tv></tv>" }
+        saved("Web")
+        prefs.edit().putString("epg_url", server.url("/guide.xml")).commit()
+        val reason = app.words(R.string.error_no_channels)
+
+        open(fileOf("bad.m3u", "nothing"))
+        waitFor("the reason") { status().contains(reason) }
+        assertTrue(state().loading)
+        web.countDown()
+        waitFor("the guide to load") { it.shows("One") && status() == app.words(R.string.fetching_epg) }
+        guide.countDown()
+        waitFor("the reason after the guide") { status().contains(reason) }
+    }
+
+    @Test
+    fun theReasonStaysAwayOnceAnotherPlaylistIsChosen() {
+        val web = CountDownLatch(1)
+        server.pages["/Web.m3u"] = { web.await(); playlist("One") }
+        server.pages["/Other.m3u"] = { playlist("Two") }
+        saved("Web", "Other")
+
+        open(fileOf("bad.m3u", "nothing"))
+        waitFor("the reason") { status().contains(app.words(R.string.error_no_channels)) }
+        vm { it.loadSource(1) }
+        waitFor("the other playlist") { it.shows("Two") }
+        val shown = status()
+        // The load that was cancelled ends only now.
+        web.countDown()
+        Thread.sleep(500)
+        assertEquals(shown, status())
     }
 
     @Test
     fun theAddDialogTakesAFileFromThePicker() {
         fileOf("picked.m3u", playlist("Picked"))
+        val guide = server.url("/guide.xml")
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithText(app.words(R.string.add_source)).performClick()
         compose.onNodeWithText(app.words(R.string.playlist_name)).performTextInput("From USB")
+        compose.onNodeWithText(app.words(R.string.epg_url)).performTextInput(" $guide ")
         compose.onNodeWithText(app.words(R.string.choose_file)).performClick()
         waitFor("the channels") { it.shows("Picked") }
         assertEquals("From USB", state().sources.single().name)
         assertTrue(!state().showAddDialog)
+        assertEquals(guide, state().epgUrl)
+        assertEquals(guide, prefs.getString("epg_url", ""))
+        waitFor("the guide") { server.asked("/guide.xml") == 1 }
     }
 
     @Test

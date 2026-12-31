@@ -177,7 +177,7 @@ private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel) {
             AddSourceDialog(
                 onDismiss = { vm.openAddDialog(false) },
                 onAddM3u = { name, url, epg -> vm.addM3uSource(name, url, epg) },
-                onAddFile = { name, uri -> vm.importPlaylistFile(uri, name) },
+                onAddFile = { name, uri, epg -> vm.importPlaylistFile(uri, name, epg) },
                 onAddXtream = { name, server, user, pass ->
                     vm.addXtreamSource(name, server, user, pass)
                 },
@@ -1331,7 +1331,7 @@ private fun TvActionButton(
 internal fun AddSourceDialog(
     onDismiss: () -> Unit,
     onAddM3u: (String, String, String) -> Unit,
-    onAddFile: (String, Uri) -> Unit,
+    onAddFile: (String, Uri, String) -> Unit,
     onAddXtream: (String, String, String, String) -> Unit,
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0 = M3U, 1 = Xtream
@@ -1344,7 +1344,7 @@ internal fun AddSourceDialog(
     val context = LocalContext.current
     val chooseFile = remember { LocalPlaylists.choose(context) }
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        result.data?.data?.let { onAddFile(name, it) }
+        result.data?.data?.let { onAddFile(name, it, epgUrl) }
     }
 
     AlertDialog(

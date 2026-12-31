@@ -406,16 +406,21 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val label = name.trim().ifEmpty { cleanUrl.substringAfterLast('/').ifEmpty { defaultName(R.string.default_m3u_name) } }
         val src = SavedSource(name = label, location = cleanUrl, isXtream = false)
         val idx = upsertSource(src)
-        if (epgUrl.trim().isNotEmpty()) {
-            prefs.edit().putString("epg_url", epgUrl.trim()).apply()
-            _state.update { it.copy(epgUrl = epgUrl.trim()) }
-        }
+        saveEpgUrl(epgUrl)
         _state.update { it.copy(showAddDialog = false) }
         loadSource(idx)
     }
 
+    /** Keeps the guide address given with a playlist, if there is one. */
+    private fun saveEpgUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        prefs.edit().putString("epg_url", clean).apply()
+        _state.update { it.copy(epgUrl = clean) }
+    }
+
     /** Adds the playlist in a file that the user chose here or opened from another app. */
-    fun importPlaylistFile(uri: Uri, name: String = "") {
+    fun importPlaylistFile(uri: Uri, name: String = "", epgUrl: String = "") {
         importJob?.cancel()
         importJob = viewModelScope.launch {
             val label = name.trim().ifEmpty {
@@ -429,13 +434,23 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 if (NativeCore.parseM3u(bytes).channels.isEmpty()) throw UiException(UiText.of(R.string.error_no_channels))
                 localPlaylists.save(uri, bytes)
             }.onSuccess { copy ->
-                loadSource(upsertSource(SavedSource(name = label, location = copy, isFile = true)))
+                val idx = upsertSource(SavedSource(name = label, location = copy, isFile = true))
+                saveEpgUrl(epgUrl)
+                loadSource(idx)
             }.onFailure { err ->
-                _state.update {
-                    it.copy(loading = false, status = UiText.of(R.string.source_failed, label, explain(err)))
-                }
+                val reason = UiText.of(R.string.source_failed, label, explain(err))
+                _state.update { it.copy(loading = sourceJob?.isActive == true, status = reason) }
+                // The active playlist may still be loading, and then its guide. Both put their own status over the reason.
+                if (sourceJob.ranToEnd() && epgJob.ranToEnd()) _state.update { it.copy(status = reason) }
             }
         }
+    }
+
+    /** Waits for a load that is under way. False if it was cancelled, because the user went on to something else. */
+    private suspend fun Job?.ranToEnd(): Boolean {
+        if (this?.isActive != true) return true
+        join()
+        return !isCancelled
     }
 
     fun addXtreamSource(name: String, server: String, username: String, password: String) {
