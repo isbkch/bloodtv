@@ -13,8 +13,8 @@ to press Retry, there is no channel list over the picture, and a playlist can on
   ends. So does the arrow toward that side while the controls are hidden, and the Guide key where the system passes it
   on: Google's Android TV keeps it for its own guide. It holds the list that previous/next moves through, starting at the current
   channel. OK plays a channel and closes the panel, as on the Mac. Back closes only the panel.
-- **Local playlists.** "Choose a file" in the add dialog opens the system's file picker. A file manager can also open
-  an `.m3u` with BloodTV. The app keeps its own copy, so the drive can be removed, and choosing the same file again
+- **Local playlists.** "Choose a file" in the add dialog opens an installed file manager. A file manager can also open
+  an `.m3u` with BloodTV, and the dialog says so where there is none. Google's Android TV 14 image has only a photo picker and stubs. The app keeps its own copy, so the drive can be removed, and choosing the same file again
   updates it. Backups leave these playlists out, because the file isn't on the other device.
 - **Tests.** Plain JUnit in CI; UI and playback tests on an arm64 emulator with `scripts/test_android`.
 

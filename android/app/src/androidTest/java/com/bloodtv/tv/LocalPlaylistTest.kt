@@ -1,0 +1,171 @@
+package com.bloodtv.tv
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+
+/** Opens playlists that belong to another app, [TestFiles], the way a file manager hands them over. */
+class LocalPlaylistTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val app = InstrumentationRegistry.getInstrumentation().targetContext
+    private val copies = File(app.filesDir, "playlists")
+    private var activity: ActivityScenario<MainActivity>? = null
+
+    @Before
+    fun startEmpty() {
+        app.getSharedPreferences("bloodtv_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        copies.deleteRecursively()
+    }
+
+    @After
+    fun tearDown() {
+        activity?.close()
+    }
+
+    private fun playlist(vararg names: String) =
+        names.joinToString("\n", "#EXTM3U\n") { "#EXTINF:-1,$it\nhttp://127.0.0.1:9/$it.ts" }
+
+    private fun fileOf(name: String, text: String): Uri {
+        val uri = Uri.parse("content://com.bloodtv.tv.test.files/$name")
+        app.contentResolver.insert(uri, ContentValues().apply { put("text", text) })
+        return uri
+    }
+
+    private fun view(uri: Uri) = Intent(Intent.ACTION_VIEW, uri).setPackage(app.packageName)
+
+    private fun open(uri: Uri) {
+        activity?.close()
+        activity = ActivityScenario.launch(view(uri))
+    }
+
+    private fun <T> vm(work: (BloodTvViewModel) -> T): T {
+        var got: T? = null
+        activity!!.onActivity { got = work(ViewModelProvider(it)[BloodTvViewModel::class.java]) }
+        return got!!
+    }
+
+    private fun state() = vm { it.state.value }
+
+    private fun status() = state().status.say(app)
+
+    private fun waitFor(what: String, done: (BloodTvUiState) -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!done(state())) {
+            assertTrue("Timed out: $what. ${status()}", System.currentTimeMillis() < end)
+            Thread.sleep(20)
+        }
+    }
+
+    private fun BloodTvUiState.shows(vararg names: String) = !loading && channels.map { it.name } == names.toList()
+
+    @Test
+    fun aFileManagerFindsBloodTvForPlaylists() {
+        val found = { uri: String, type: String ->
+            val ask = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri), type).setPackage(app.packageName)
+            app.packageManager.resolveActivity(ask, 0) != null
+        }
+        assertTrue(found("content://files/42", "audio/x-mpegurl"))
+        assertTrue(found("content://files/42", "application/vnd.apple.mpegurl"))
+        assertTrue(found("content://files/usb/TV.m3u", "application/octet-stream"))
+        assertTrue(found("content://files/usb/TV.m3u8", "text/plain"))
+        assertTrue(!found("content://files/usb/film.mp4", "video/mp4"))
+        assertTrue(!found("content://files/usb/notes.txt", "text/plain"))
+    }
+
+    @Test
+    fun aPlaylistStaysAfterTheDriveIsGone() {
+        val uri = fileOf("My TV.m3u", playlist("One", "Two"))
+        open(uri)
+        waitFor("the channels") { it.shows("One", "Two") }
+        val src = state().sources.single()
+        assertEquals("My TV", src.name)
+        assertTrue(src.isFile)
+
+        app.contentResolver.delete(uri, null, null)
+        activity!!.close()
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        waitFor("the channels after a restart") { it.shows("One", "Two") }
+    }
+
+    @Test
+    fun openingTheSameFileAgainUpdatesIt() {
+        open(fileOf("a.m3u", playlist("Old")))
+        waitFor("the channels") { it.shows("Old") }
+        // The app is already open now.
+        val uri = fileOf("a.m3u", playlist("New", "Newer"))
+        app.startActivity(view(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitFor("the new channels") { it.shows("New", "Newer") }
+        assertEquals(1, state().sources.size)
+
+        vm { it.importPlaylistFile(fileOf("b.m3u", playlist("Other")), " Named ") }
+        waitFor("the other file") { it.shows("Other") }
+        assertEquals(listOf("a", "Named"), state().sources.map { it.name })
+        assertEquals(2, copies.list()!!.size)
+    }
+
+    @Test
+    fun aFileWithoutChannelsIsNotAdded() {
+        open(fileOf("page.m3u", "<html><a href=\"http://h/1.ts\">Expired</a></html>"))
+        waitFor("the reason") { !it.loading && status().contains(app.words(R.string.error_no_channels)) }
+        assertTrue(state().sources.isEmpty())
+        assertTrue(copies.list().isNullOrEmpty())
+
+        val gone = Uri.parse("content://com.bloodtv.tv.test.files/unplugged.m3u")
+        vm { it.importPlaylistFile(gone) }
+        waitFor("the reason") { !it.loading && status().contains(app.words(R.string.error_file)) }
+        assertTrue(state().sources.isEmpty())
+    }
+
+    @Test
+    fun theAddDialogTakesAFileFromThePicker() {
+        fileOf("picked.m3u", playlist("Picked"))
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText(app.words(R.string.add_source)).performClick()
+        compose.onNodeWithText(app.words(R.string.playlist_name)).performTextInput("From USB")
+        compose.onNodeWithText(app.words(R.string.choose_file)).performClick()
+        waitFor("the channels") { it.shows("Picked") }
+        assertEquals("From USB", state().sources.single().name)
+        assertTrue(!state().showAddDialog)
+    }
+
+    @Test
+    fun aHugeFileIsRefusedWhileItIsRead() {
+        val text = playlist("One")
+        val uri = fileOf("big.m3u", text)
+        assertArrayEquals(text.toByteArray(), LocalPlaylists(app, maxBytes = text.length).read(uri))
+        val refused = assertThrows(UiException::class.java) { LocalPlaylists(app, maxBytes = text.length - 1).read(uri) }
+        assertEquals(UiText.of(R.string.error_file_size), refused.text)
+    }
+
+    @Test
+    fun removingItDeletesTheCopyAndBackupsLeaveItOut() {
+        open(fileOf("a.m3u", playlist("One")))
+        waitFor("the channels") { it.shows("One") }
+        val backup = JSONObject(File(vm { it.exportBackupToFile() }).readText())
+        assertEquals(0, backup.getJSONArray("playlists").length())
+        assertEquals(1, copies.list()!!.size)
+        vm { it.removeSource(0) }
+        assertEquals(0, copies.list()!!.size)
+        assertTrue(state().sources.isEmpty())
+    }
+}

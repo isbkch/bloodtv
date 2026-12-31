@@ -55,6 +55,8 @@
     <string name="playlist_name">Nazwa playlisty (opcjonalnie)</string>
     <string name="m3u_url">Adres URL M3U / M3U8</string>
     <string name="epg_url">Adres URL EPG XMLTV (opcjonalnie)</string>
+    <string name="choose_file">Wybierz plik (USB lub pamięć)</string>
+    <string name="file_help">Aby użyć playlisty z USB, otwórz ją w menedżerze plików i wybierz BloodTV.</string>
     <string name="server_url">Adres URL serwera (http://host:port)</string>
     <string name="username">Nazwa użytkownika</string>
     <string name="password">Hasło</string>
@@ -104,4 +106,7 @@
     <string name="error_network">błąd sieci</string>
     <string name="error_address">nieprawidłowy adres internetowy (http:// lub https://)</string>
     <string name="error_reply">nieoczekiwana odpowiedź serwera</string>
+    <string name="error_file">nie udało się odczytać pliku</string>
+    <string name="error_file_size">plik jest za duży na playlistę</string>
+    <string name="error_no_channels">w tym pliku nie ma kanałów</string>
 </resources>

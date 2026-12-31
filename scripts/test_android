@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Android TV UI and playback tests on an arm64 device or emulator. Uses the one in ANDROID_SERIAL, or starts
-# the emulator named in BLOODTV_AVD. Arguments go to Gradle, for example one class:
+# the emulator named in BLOODTV_AVD. Gradle uninstalls BloodTV afterwards, so on a real device its playlists and
+# favorites are lost. Arguments go to Gradle, for example one class:
 #   ./scripts/test_android -Pandroid.testInstrumentationRunnerArguments.class=com.bloodtv.tv.PlayerTest
 set -euo pipefail
 

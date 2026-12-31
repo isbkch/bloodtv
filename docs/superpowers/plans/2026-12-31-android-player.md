@@ -56,9 +56,9 @@ current, nowTitle: (Channel) -> String?, onPick, onClose)`.
 **Files:** create `LocalPlaylists.kt`, `src/androidTest/.../LocalPlaylistTest.kt`; modify `NativeCore.kt`
 (`SavedSource.isFile`), `BloodTvViewModel.kt`, `MainActivity.kt`, `AndroidManifest.xml`, `strings.xml` (4), `README.md`.
 
-**Produces:** `class LocalPlaylists(context) { fun save(uri, bytes): String; fun read(name): ByteArray; fun
-delete(name) }`; `BloodTvViewModel.importPlaylistFile(uri: Uri)`.
+**Produces:** `class LocalPlaylists(context) { fun read(uri): ByteArray; fun save(uri, bytes): String; fun
+load(name): ByteArray; fun delete(name) }`; `BloodTvViewModel.importPlaylistFile(uri: Uri, name: String)`.
 
-- [ ] Emulator tests: import, reload after a restart, same file again, not a playlist, too large, removal deletes the
+- [x] Emulator tests: import, reload after a restart, same file again, not a playlist, too large, removal deletes the
       copy, left out of backups, opened from another app.
-- [ ] Check what the picker does on the Android TV image; implement, build, test, commit.
+- [x] Check what the picker does on the Android TV image; implement, build, test, commit.
