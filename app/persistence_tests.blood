@@ -1,0 +1,117 @@
+/// Whole sessions against a library.json on disk: what the user set must be there at the next start.
+namespace bloodtv
+
+/// Runs a session over `script` in `dir` and returns the library.json it leaves behind.
+priv fn session(dir: str, opening: Option<str>, move script: Vec<Msg>) -> Option<bloodtv.core.Library> needs { Runtime } {
+    if run_gui_with(opening, move script, .Some(dir.clone())) != 0 { return .None }
+    let raw: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, "library.json"))
+    (try std.json.decode<bloodtv.core.Library>(raw?)).ok()
+}
+
+priv fn local_playlist(dir: str, name: str) -> bloodtv.core.PlaylistSource needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "${name}.m3u")
+    std.sys.write_text(path, "#EXTM3U\n#EXTINF:-1,${name} TV\nhttp://127.0.0.1:9/${name}.m3u8\n")?
+    bloodtv.core.PlaylistSource { name: "${name}.m3u", location: path, is_file: true }
+}
+
+test "what a session changes is there in the next one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-library-")?
+        defer { let _ = try dir.close() }
+        let one = local_playlist(dir.path(), "one")?
+        let two = local_playlist(dir.path(), "two")?
+
+        let first = session(dir.path(), .Some(one.location.clone()), [
+            .ToggleFavorite("http://ex/a.ts")
+            .ToggleFavorite("http://ex/b.ts")
+            .SetLanguage("tr")
+            .StepVolume(-2)
+            .ToggleAutoUpdateCheck
+            .Tick
+        ])
+        let .Some(lib) = first else { assert false; return }
+        assert lib.playlists == [one.clone()] && lib.active_playlist == 0
+        assert lib.favorites == ["http://ex/a.ts", "http://ex/b.ts"]
+        assert lib.language == "tr" && !lib.auto_update_check && !lib.muted
+        assert lib.volume > 0.79 && lib.volume < 0.81
+
+        // A second playlist joins the first; nothing else changes.
+        let second = session(dir.path(), .Some(two.location.clone()), [.ToggleFavorite("http://ex/a.ts"), .Tick])
+        let .Some(after) = second else { assert false; return }
+        assert after.playlists == [one.clone(), two.clone()] && after.active_playlist == 1
+        assert after.favorites == ["http://ex/b.ts"]
+        assert after.language == "tr" && after.volume == lib.volume
+
+        // A session in which the user does nothing changes nothing.
+        assert session(dir.path(), .None, [.Tick]) == .Some(after)
+    }
+}
+
+test "a library.json from an older version keeps its playlists and favorites" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-library-")?
+        defer { let _ = try dir.close() }
+        let one = local_playlist(dir.path(), "one")?
+        // Only the fields the first version had, and an active playlist that no longer exists.
+        let at = std.json.encode(one.location)
+        std.sys.write_text(dir.join("library.json")?, "{\"playlists\":[{\"name\":\"one.m3u\",\"location\":${at},\"is_file\":true}],\"favorites\":[\"http://ex/a.ts\"],\"active_playlist\":7}")?
+        let .Some(lib) = session(dir.path(), .None, [.Tick]) else { assert false; return }
+        assert lib.playlists == [one.clone()] && lib.favorites == ["http://ex/a.ts"]
+        assert lib.volume == 1.0 && lib.auto_update_check
+    }
+}
+
+test "a library.json that can't be read is set aside whole, and the next session starts a new one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-library-")?
+        defer { let _ = try dir.close() }
+        let at = dir.join("library.json")?
+        // One bad value in a file that otherwise holds everything the user has.
+        let damaged = "{\"playlists\":[{\"name\":\"Mine\",\"location\":\"http://127.0.0.1:9/mine.m3u\"}],\"favorites\":[\"http://ex/a.ts\"],\"volume\":\"loud\"}"
+        std.sys.write_text(at, damaged)?
+        let .Some(fresh) = session(dir.path(), .None, [.ToggleFavorite("http://ex/new.ts"), .Tick]) else { assert false; return }
+        assert std.sys.Fs.read_text("${at}.bad")? == damaged
+        assert fresh.playlists.is_empty() && fresh.favorites == ["http://ex/new.ts"]
+
+        // The new library is a good one: it is read back, and nothing more is set aside.
+        assert session(dir.path(), .None, [.Tick]) == .Some(fresh)
+        assert !std.sys.Fs.exists("${at}.bad2")?
+    }
+}
+
+test "each unreadable library.json is kept under its own name, and the user is told which" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-library-")?
+        defer { let _ = try dir.close() }
+        let at = dir.join("library.json")?
+
+        // No file yet, as on a first start: nothing to say.
+        let a = App.with_samples()
+        open_library(mut a, at)
+        assert a.notice.is_empty() && std.sys.Fs.list(dir.path())?.is_empty()
+
+        // Cut short, empty, and not text at all. An earlier copy is never written over.
+        let cut = std.bytes.of_str("{\"playlists\":[{\"name\":\"Mi")
+        let not_text: Vec<u8> = [123, 255, 254, 0, 125]
+        let files: Vec<Vec<u8>> = [cut, [], not_text]
+        let names = ["library.json.bad", "library.json.bad2", "library.json.bad3"]
+        for i in 0..files.len() {
+            std.sys.Fs.write(at, files[i].clone())?
+            let b = App.with_samples()
+            let before = b.library.clone()
+            open_library(mut b, at)
+            assert b.library == before
+            assert b.notice == b.t(.LibrarySetAside(names[i].clone()))
+            assert b.notice.ends_with(" ${names[i]}")
+            assert !std.sys.Fs.exists(at)?
+        }
+        for i in 0..files.len() { assert std.sys.Fs.read(dir.join(names[i])?)? == files[i] }
+
+        // A good file is loaded and left where it is.
+        std.sys.write_text(at, "{\"favorites\":[\"http://ex/a.ts\"]}")?
+        let c = App.with_samples()
+        open_library(mut c, at)
+        assert c.library.favorites == ["http://ex/a.ts"] && c.notice.is_empty()
+        assert std.sys.Fs.exists(at)? && !std.sys.Fs.exists("${at}.bad4")?
+    }
+}

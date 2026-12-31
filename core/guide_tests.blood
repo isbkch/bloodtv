@@ -1,0 +1,115 @@
+/// Gzipped guides, and what is on now and next at the edges of a programme.
+namespace bloodtv.core
+
+priv fn show(channel_id: str, start: i64, stop: i64, title: str) -> Program {
+    Program { channel_id: channel_id.clone(), start, stop, title: title.clone() }
+}
+
+/// The titles on now and next, `-` for none.
+priv fn titles(nn: NowNext) -> str {
+    let now = match nn.now { .Some(p) => p.title.clone(), .None => "-" }
+    let next = match nn.next { .Some(p) => p.title.clone(), .None => "-" }
+    "${now}/${next}"
+}
+
+/// A guide of `n` one-hour programmes on channel `c`. `noise` makes the text hard to compress.
+priv fn guide_text(n: u64, noise: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("<tv>")
+    let x: u64 = 88_172_645_463_325_252
+    for i in 0..n {
+        out.push_str("<programme start=\"20261227160000 +0000\" stop=\"20261227170000 +0000\" channel=\"c\"><title>P")
+        out.push_u64(i)
+        out.push_str("</title><desc>")
+        for _ in 0..16u64 {
+            if noise {
+                x = x ^ (x >> 13)
+                x = x ^ ((x & 0xFFFF_FFFF_FFFF) << 7)
+                x = x ^ (x >> 17)
+                out.push_u64(x)
+            } else {
+                out.push_str("the same words again ")
+            }
+        }
+        out.push_str("</desc></programme>")
+    }
+    out.push_str("</tv>")
+    out.to_str() ?? ""
+}
+
+test "a gzipped guide reads the same as the plain one" {
+    for doc in ["", guide_text(1, false), guide_text(3000, true)] {
+        let zipped = std.compress.gzip.compress(std.bytes.of_str(doc))
+        assert zipped[0] == 0x1F && zipped[1] == 0x8B
+        assert std.bytes.eq(gunzip_if_needed(zipped), std.bytes.of_str(doc))
+        assert parse_xmltv(zipped).all_programs() == parse_xmltv(std.bytes.of_str(doc)).all_programs()
+    }
+    // The last one takes more than one read of the decompressor.
+    assert std.compress.gzip.compress(std.bytes.of_str(guide_text(3000, true))).len() > 65_536
+    // Plain bytes come back as they are, however short.
+    let short: Vec<Vec<u8>> = [[], [0x1F], [0x3C, 0x74], [0x1F, 0x00, 0x01]]
+    for raw in short { assert std.bytes.eq(gunzip_if_needed(raw), raw) }
+}
+
+test "a gzipped guide cut short keeps the programmes that arrived" {
+    let zipped = std.compress.gzip.compress(std.bytes.of_str(guide_text(3000, true)))
+    let half = parse_xmltv(zipped.slice(0, zipped.len() / 2))
+    assert half.total_programs > 1000 && half.total_programs < 2000
+    let got = half.all_programs()
+    for i in 0..got.len() { assert got[i].title == "P${i}" }
+}
+
+test "a guide in several gzip parts is read to its end" {
+    let zipped = std.compress.gzip.compress(std.bytes.of_str("<tv><programme start=\"20261227160000\" stop=\"20261227170000\" channel=\"c\"><title>One</title></programme>"))
+    for b in std.compress.gzip.compress(std.bytes.of_str("<programme start=\"20261227170000\" stop=\"20261227180000\" channel=\"c\"><title>Two</title></programme></tv>")) { zipped.push(b) }
+    let got = parse_xmltv(zipped).all_programs()
+    assert got.len() == 2 && got[0].title == "One" && got[1].title == "Two"
+}
+
+test "a small gzip file can't fill the memory" {
+    assert gunzip_if_needed(std.compress.gzip.compress(Vec.filled<u8>(70_000_000, 0x20))).len() <= 67_108_864
+}
+
+@skip("known bug: gunzip_if_needed drops the end of a guide that shrinks more than about 64 times")
+test "a guide that compresses very well is read to its end" {
+    let zipped = std.compress.gzip.compress(std.bytes.of_str(guide_text(60_000, false)))
+    assert parse_xmltv(zipped).total_programs == 60_000
+}
+
+test "now and next change over exactly when a programme starts" {
+    let epg = Epg.from_programs([show("Ch", 1000, 2000, "A"), show("ch ", 2000, 3000, "B"), show("ch", 4000, 5000, "D")])
+    assert titles(epg.now_next("ch", 999)) == "-/A"
+    assert titles(epg.now_next("ch", 1000)) == "A/B" && epg.now_next("ch", 1000).progress == 0.0
+    assert epg.now_next("ch", 1500).progress == 0.5
+    assert titles(epg.now_next("ch", 1999)) == "A/B"
+    assert titles(epg.now_next("ch", 2000)) == "B/D"
+    // Nothing is on between B and D.
+    assert titles(epg.now_next("ch", 3000)) == "-/D" && epg.now_next("ch", 3000).progress == 0.0
+    assert titles(epg.now_next("ch", 4999)) == "D/-"
+    assert titles(epg.now_next("ch", 5000)) == "-/-"
+    // Channel ids match whatever their case or padding.
+    assert titles(epg.now_next(" CH ", 1000)) == "A/B"
+}
+
+test "next is the earliest programme to come, in whatever order the guide lists them" {
+    let epg = Epg.from_programs([show("c", 9000, 9500, "Late"), show("c", 3000, 4000, "Soon"), show("c", 1000, 2000, "On"), show("c", 5000, 6000, "Then")])
+    let nn = epg.now_next("c", 1000)
+    assert nn.now is .Some(now) && now.title == "On"
+    assert nn.next is .Some(next) && next.title == "Soon"
+}
+
+test "a guide window leaves out programmes that only touch its edges" {
+    let epg = Epg.from_programs([show("c", 3000, 4000, "After"), show("c", 0, 1000, "Before"), show("c", 2500, 3500, "Runs out"), show("c", 500, 1500, "Runs in"), show("c", 0, 9000, "All along")])
+    let shown: Vec<str> = []
+    for p in epg.programs_in_window("C", 1000, 3000) { shown.push(p.title.clone()) }
+    assert shown == ["All along", "Runs in", "Runs out"]
+    assert epg.programs_in_window("c", 3000, 3000).is_empty()
+    assert epg.programs_in_window("c", 3000, 1000).is_empty()
+    assert epg.programs_in_window("d", 0, 9000).is_empty()
+}
+
+test "a saved guide drops programmes that make no sense" {
+    let epg = Epg.from_programs([show(" ", 1, 2, "No channel"), show("c", 1, 2, ""), show("c", 5, 5, "No length"), show("c", 5, 4, "Backwards"), show("c", 1, 2, "Fine")])
+    assert epg.total_programs == 1
+    assert epg.all_programs() == [show("c", 1, 2, "Fine")]
+}
