@@ -18,7 +18,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
   <img src="docs/images/badges/size.svg" alt="bundle: 8.2 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
   <img src="docs/images/badges/coverage.svg" alt="coverage: 97.8%">
-  <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.28"></a>
+  <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.29"></a>
   <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="license: PolyForm NC 1.0"></a>
 </p>
 
@@ -195,7 +195,7 @@ Picture quality comes from the stream: BloodTV can't turn an SD channel into HD 
 
 - **macOS 15+** on **Apple Silicon** (`arm64`)
 - **Xcode Command Line Tools** (`xcode-select --install`)
-- **[Blood](https://github.com/anomalyco/blood) `0.0.28`**:
+- **[Blood](https://github.com/anomalyco/blood) `0.0.29`**:
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
@@ -228,7 +228,7 @@ open build/BloodTV.app
 
 ### Windows
 
-Needs [LLVM](https://github.com/llvm/llvm-project/releases) (Clang 16+ with `lld-link`), the MSVC C++ Build Tools with a Windows SDK, Blood `0.0.28` for Windows, and Git Bash. Clone with `git clone -c core.autocrlf=false`, then in Git Bash:
+Needs [LLVM](https://github.com/llvm/llvm-project/releases) (Clang 16+ with `lld-link`), the MSVC C++ Build Tools with a Windows SDK, Blood `0.0.29` for Windows, and Git Bash. Clone with `git clone -c core.autocrlf=false`, then in Git Bash:
 
 ```sh
 blood test
@@ -237,7 +237,7 @@ blood test
 
 ### Linux
 
-On Debian/Ubuntu, `./scripts/setup_linux_deps` installs everything the Linux build needs (uses `sudo`): Clang ≥ 19 (Blood's Linux UI uses C23 `#embed`), the Wayland/X11, font and libcurl dev packages, `mpv`, `lintian`, and wgpu-native v29 into `/usr/local`. Then, with Blood `0.0.28` installed as above:
+On Debian/Ubuntu, `./scripts/setup_linux_deps` installs everything the Linux build needs (uses `sudo`): Clang ≥ 19 (Blood's Linux UI uses C23 `#embed`), the Wayland/X11, font and libcurl dev packages, `mpv`, `lintian`, and wgpu-native v29 into `/usr/local`. Then, with Blood `0.0.29` installed as above:
 
 ```sh
 export BLOOD_CC=$(command -v clang-20)   # if the script printed this line
@@ -363,11 +363,11 @@ Whether you write **Blood**, **Kotlin / Jetpack Compose**, **C / JNI**, or **mac
 Want to pair with your AI coding agent to pick up a roadmap item? Copy and paste this prompt directly into your agent:
 
 ````text
-You are helping me contribute to BloodTV (https://github.com/isbkch/bloodtv), a native macOS (Apple Silicon) & Android TV IPTV player written in Blood (v0.0.28) with a shared C-ABI core (`core_ffi/` -> `libbloodtv_core.so`) and a Jetpack Compose + Media3 ExoPlayer Android TV shell (`android/`).
+You are helping me contribute to BloodTV (https://github.com/isbkch/bloodtv), a native macOS (Apple Silicon) & Android TV IPTV player written in Blood (v0.0.29) with a shared C-ABI core (`core_ffi/` -> `libbloodtv_core.so`) and a Jetpack Compose + Media3 ExoPlayer Android TV shell (`android/`).
 
 1. Setup & Environment:
    - Clone https://github.com/isbkch/bloodtv (or inspect the current checkout if already cloned) and read `README.md` and `workspace.blood`.
-   - Check if `blood` (v0.0.28) is installed (`export PATH="$HOME/.blood/bin:$PATH" && blood --version`). If missing, install it with:
+   - Check if `blood` (v0.0.29) is installed (`export PATH="$HOME/.blood/bin:$PATH" && blood --version`). If missing, install it with:
      `curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh`
    - Run `blood check && blood test` to confirm a clean baseline.
    - If we are working on Android TV, also verify Android SDK/NDK (API 28+) and JDK 21 are available for `./scripts/build_android`.

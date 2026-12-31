@@ -33,6 +33,7 @@ pub const MPV_CLOSED: str = "mpv closed"
 priv const OBSERVED: [str; 9] = ["mpv-version", "pid", "pause", "core-idle", "paused-for-cache", "time-pos", "duration", "track-list", "path"]
 
 pub struct MpvPlayer {
+    /// The socket's number: a struct that held the `std.os.Fd` itself couldn't be dropped or kept in a plain `Vec`.
     priv sock: i32
     priv next_id: u64 = 100
     /// Bytes after the last complete line.
@@ -98,7 +99,7 @@ pub fn mpv_may_open(url: str, headless: bool) -> bool {
 
 /// Plays `url` in the running mpv, starting mpv first when none listens on the socket. When it can't,
 /// an mpv still playing the previous channel is stopped, so it doesn't hold the provider's connection.
-pub fn MpvPlayer.open(url: str, user_agent: str, referrer: str, volume: f32, muted: bool, cfg: MpvConfig) -> Result<MpvPlayer, OpenError> needs { std.sys.Host } {
+pub fn MpvPlayer.open(url: str, user_agent: str, referrer: str, volume: f32, muted: bool, cfg: MpvConfig) -> Result<MpvPlayer, OpenError> needs { std.sys.Host, std.os.Libc } {
     let socket = mpv_socket_path(cfg)
     if !mpv_may_open(url, cfg.headless) {
         if connect_raw(socket) is .Some(fd) {
@@ -191,7 +192,7 @@ priv fn MpvPlayer.take_id(mut p: MpvPlayer) -> u64 {
     p.next_id
 }
 
-priv fn MpvPlayer.send(mut p: MpvPlayer, line: str) needs { std.sys.Net } {
+priv fn MpvPlayer.send(mut p: MpvPlayer, line: str) needs { std.sys.Net, std.os.Libc } {
     if p.closed || p.gone { return }
     let fd: std.os.Fd = std.os.from_raw(p.sock)
     let sent: Option<()> = try std.sys.Net.send(fd, std.bytes.of_str(line))
@@ -200,7 +201,7 @@ priv fn MpvPlayer.send(mut p: MpvPlayer, line: str) needs { std.sys.Net } {
 }
 
 /// Reads whatever mpv has sent, without waiting, and applies it.
-pub fn MpvPlayer.tend(mut p: MpvPlayer) needs { std.sys.Net } {
+pub fn MpvPlayer.tend(mut p: MpvPlayer) needs { std.sys.Net, std.os.Libc } {
     if p.closed || p.gone { return }
     let fd: std.os.Fd = std.os.from_raw(p.sock)
     let buf = std.bytes.Bytes.with_capacity(65536)
@@ -285,33 +286,33 @@ pub fn MpvPlayer.state(p: MpvPlayer) -> PlayState {
 /// Whether the file played to its end, which for a live stream means the provider hung up.
 pub fn MpvPlayer.ended(p: MpvPlayer) -> bool { p.ended && !p.closed }
 
-pub fn MpvPlayer.play(mut p: MpvPlayer) needs { std.sys.Net } {
+pub fn MpvPlayer.play(mut p: MpvPlayer) needs { std.sys.Net, std.os.Libc } {
     p.wants_play = true
     p.pause_id = p.take_id()
     p.send(mpv_set_json(p.pause_id, "pause", "false"))
 }
 
-pub fn MpvPlayer.pause(mut p: MpvPlayer) needs { std.sys.Net } {
+pub fn MpvPlayer.pause(mut p: MpvPlayer) needs { std.sys.Net, std.os.Libc } {
     p.wants_play = false
     p.pause_id = p.take_id()
     p.send(mpv_set_json(p.pause_id, "pause", "true"))
 }
 
-pub fn MpvPlayer.set_volume(mut p: MpvPlayer, volume: f32) needs { std.sys.Net } {
+pub fn MpvPlayer.set_volume(mut p: MpvPlayer, volume: f32) needs { std.sys.Net, std.os.Libc } {
     let pct = std.f64.round((volume * 100.0f32).to_f64()).to_i64()
     p.send(mpv_set_json(p.take_id(), "volume", "${pct}"))
 }
 
-pub fn MpvPlayer.set_muted(mut p: MpvPlayer, muted: bool) needs { std.sys.Net } {
+pub fn MpvPlayer.set_muted(mut p: MpvPlayer, muted: bool) needs { std.sys.Net, std.os.Libc } {
     p.send(mpv_set_json(p.take_id(), "mute", if muted { "true" } else { "false" }))
 }
 
 /// Keeps mpv's window above others (the Linux stand-in for picture-in-picture).
-pub fn MpvPlayer.set_on_top(mut p: MpvPlayer, on: bool) needs { std.sys.Net } {
+pub fn MpvPlayer.set_on_top(mut p: MpvPlayer, on: bool) needs { std.sys.Net, std.os.Libc } {
     p.send(mpv_set_json(p.take_id(), "ontop", if on { "true" } else { "false" }))
 }
 
-pub fn MpvPlayer.toggle_fullscreen(mut p: MpvPlayer) needs { std.sys.Net } {
+pub fn MpvPlayer.toggle_fullscreen(mut p: MpvPlayer) needs { std.sys.Net, std.os.Libc } {
     p.send(mpv_command_json(p.take_id(), ["cycle", "fullscreen"]))
 }
 
@@ -319,7 +320,7 @@ pub fn MpvPlayer.position_seconds(p: MpvPlayer) -> f64 { if p.closed { 0.0 } els
 
 pub fn MpvPlayer.duration_seconds(p: MpvPlayer) -> f64 { if p.closed { 0.0 } else { p.duration } }
 
-pub fn MpvPlayer.seek(mut p: MpvPlayer, seconds: f64) needs { std.sys.Net } {
+pub fn MpvPlayer.seek(mut p: MpvPlayer, seconds: f64) needs { std.sys.Net, std.os.Libc } {
     if seconds < 0.0 { return }
     p.send(mpv_command_json(p.take_id(), ["seek", "${seconds}", "absolute"]))
 }
@@ -329,12 +330,12 @@ pub fn MpvPlayer.tracks(p: MpvPlayer) -> TrackList {
     decode_track_list(p.track_json)
 }
 
-pub fn MpvPlayer.select_audio(mut p: MpvPlayer, idx: u64) needs { std.sys.Net } {
+pub fn MpvPlayer.select_audio(mut p: MpvPlayer, idx: u64) needs { std.sys.Net, std.os.Libc } {
     let .Some(id) = mpv_track_id(p.track_json, "audio", idx) else { return }
     p.send(mpv_set_json(p.take_id(), "aid", "${id}"))
 }
 
-pub fn MpvPlayer.select_subtitle(mut p: MpvPlayer, idx: Option<u64>) needs { std.sys.Net } {
+pub fn MpvPlayer.select_subtitle(mut p: MpvPlayer, idx: Option<u64>) needs { std.sys.Net, std.os.Libc } {
     let value = match idx {
         .None => "\"no\""
         .Some(i) => match mpv_track_id(p.track_json, "sub", i) {
@@ -352,7 +353,7 @@ pub fn MpvPlayer.pid(p: MpvPlayer) -> u64 { p.mpv_pid }
 pub fn MpvPlayer.current_path(p: MpvPlayer) -> str { p.path.clone() }
 
 /// Drops this connection; mpv keeps running so the next `open` reuses it.
-pub fn MpvPlayer.close(mut p: MpvPlayer) needs { std.sys.Net } {
+pub fn MpvPlayer.close(mut p: MpvPlayer) needs { std.sys.Net, std.os.Libc } {
     if p.closed { return }
     p.closed = true
     p.wants_play = false
@@ -361,7 +362,7 @@ pub fn MpvPlayer.close(mut p: MpvPlayer) needs { std.sys.Net } {
 }
 
 /// Asks mpv to exit (back to the guide, or BloodTV closing), then drops the connection.
-pub fn MpvPlayer.quit(mut p: MpvPlayer) needs { std.sys.Net, std.sys.Clock } {
+pub fn MpvPlayer.quit(mut p: MpvPlayer) needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
     if p.closed { return }
     p.send(mpv_command_json(p.take_id(), ["quit"]))
     // mpv may drop a client that hangs up before it read the last command, so wait (at most 1 s)

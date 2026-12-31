@@ -74,7 +74,7 @@ test "MacPlayer keeps its AVPlayer across item swaps and rejects swaps after clo
 }
 
 test "Player dispatches to the platform player and rejects unsupported URLs" {
-    provide { std.sys.Host, Av, Mf, mackit.base.Cf } {
+    provide { std.sys.Host, std.os.Libc, Av, Mf, mackit.base.Cf } {
         assert Player.open("ftp://x/y", "", "", 1.0, false, MpvConfig { headless: true }) is .Err(_)
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?

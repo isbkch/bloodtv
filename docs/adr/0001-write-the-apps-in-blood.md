@@ -14,7 +14,7 @@ Write the desktop apps and the shared core in Blood, using its own `ui` toolkit.
 
 ## Status
 
-Accepted. The pin has moved from 0.0.25 to 0.0.28.
+Accepted. The pin has moved from 0.0.25 to 0.0.29.
 
 ## Consequences
 
