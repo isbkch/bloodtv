@@ -880,6 +880,8 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     }
     let _ = bloodtv.load_playlist_cache(old_db, "k")
 
+    // An unreadable library is set aside before the session starts
+    let _ = try std.sys.write_text(std.path.join(cov_support, "library.json"), "{\"volume\":\"loud\"}")
     let _ = bloodtv.run_gui_with(.Some(m3u_file), move script, .Some(cov_support))
 }
 

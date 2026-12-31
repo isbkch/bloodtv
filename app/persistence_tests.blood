@@ -61,20 +61,57 @@ test "a library.json from an older version keeps its playlists and favorites" {
     }
 }
 
-@skip("known bug: the app starts with an empty library and saves it over the file it could not read")
-test "a library.json that can't be read is not thrown away" {
+test "a library.json that can't be read is set aside whole, and the next session starts a new one" {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-library-")?
         defer { let _ = try dir.close() }
+        let at = dir.join("library.json")?
         // One bad value in a file that otherwise holds everything the user has.
         let damaged = "{\"playlists\":[{\"name\":\"Mine\",\"location\":\"http://127.0.0.1:9/mine.m3u\"}],\"favorites\":[\"http://ex/a.ts\"],\"volume\":\"loud\"}"
-        std.sys.write_text(dir.join("library.json")?, damaged)?
-        assert run_gui_with(.None, [.Tick], .Some(dir.path().clone())) == 0
-        let kept = false
-        for entry in std.sys.Fs.list(dir.path())? {
-            let text: Option<str> = try std.sys.Fs.read_text(std.path.join(dir.path(), entry.name))
-            if (text ?? "").contains("http://127.0.0.1:9/mine.m3u") { kept = true }
+        std.sys.write_text(at, damaged)?
+        let .Some(fresh) = session(dir.path(), .None, [.ToggleFavorite("http://ex/new.ts"), .Tick]) else { assert false; return }
+        assert std.sys.Fs.read_text("${at}.bad")? == damaged
+        assert fresh.playlists.is_empty() && fresh.favorites == ["http://ex/new.ts"]
+
+        // The new library is a good one: it is read back, and nothing more is set aside.
+        assert session(dir.path(), .None, [.Tick]) == .Some(fresh)
+        assert !std.sys.Fs.exists("${at}.bad2")?
+    }
+}
+
+test "each unreadable library.json is kept under its own name, and the user is told which" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-library-")?
+        defer { let _ = try dir.close() }
+        let at = dir.join("library.json")?
+
+        // No file yet, as on a first start: nothing to say.
+        let a = App.with_samples()
+        open_library(mut a, at)
+        assert a.notice.is_empty() && std.sys.Fs.list(dir.path())?.is_empty()
+
+        // Cut short, empty, and not text at all. An earlier copy is never written over.
+        let cut = std.bytes.of_str("{\"playlists\":[{\"name\":\"Mi")
+        let not_text: Vec<u8> = [123, 255, 254, 0, 125]
+        let files: Vec<Vec<u8>> = [cut, [], not_text]
+        let names = ["library.json.bad", "library.json.bad2", "library.json.bad3"]
+        for i in 0..files.len() {
+            std.sys.Fs.write(at, files[i].clone())?
+            let b = App.with_samples()
+            let before = b.library.clone()
+            open_library(mut b, at)
+            assert b.library == before
+            assert b.notice == b.t(.LibrarySetAside(names[i].clone()))
+            assert b.notice.ends_with(" ${names[i]}")
+            assert !std.sys.Fs.exists(at)?
         }
-        assert kept
+        for i in 0..files.len() { assert std.sys.Fs.read(dir.join(names[i])?)? == files[i] }
+
+        // A good file is loaded and left where it is.
+        std.sys.write_text(at, "{\"favorites\":[\"http://ex/a.ts\"]}")?
+        let c = App.with_samples()
+        open_library(mut c, at)
+        assert c.library.favorites == ["http://ex/a.ts"] && c.notice.is_empty()
+        assert std.sys.Fs.exists(at)? && !std.sys.Fs.exists("${at}.bad4")?
     }
 }

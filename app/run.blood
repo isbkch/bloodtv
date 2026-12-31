@@ -43,6 +43,35 @@ priv struct Screen {
     last_now_playing: str = ""
 }
 
+/// Loads the saved library into `a`. A file that can't be read is set aside, because the next save would replace it,
+/// and the user is told where it went.
+pub fn open_library(mut a: App, lib_path: str) needs { std.sys.Fs } {
+    let saved_before: Option<bool> = try std.sys.Fs.exists(lib_path)
+    if !(saved_before ?? false) { return }
+    let raw: Option<str> = try std.sys.Fs.read_text(lib_path)
+    if raw is .Some(text) {
+        if (try std.json.decode<bloodtv.core.Library>(text)) is .Ok(saved) {
+            a.library = saved
+            return
+        }
+    }
+    if set_aside(lib_path) is .Some(name) { a.tell(.LibrarySetAside(name)) }
+}
+
+/// Renames `path` to `<path>.bad`, or `.bad2` and so on when earlier ones are there, and returns the new file name.
+/// Renaming keeps the exact bytes and the permissions; the file can hold passwords.
+priv fn set_aside(path: str) -> Option<str> needs { std.sys.Fs } {
+    for i in 1..100 {
+        let kept = if i == 1 { "${path}.bad" } else { "${path}.bad${i}" }
+        let taken: Option<bool> = try std.sys.Fs.exists(kept)
+        if taken ?? true { continue }
+        if (try std.sys.Fs.rename(path, kept)) is .Err(_) { return .None }
+        let dir = std.path.parent(path) ?? ""
+        return .Some(std.path.relative(dir, kept))
+    }
+    .None
+}
+
 /// Runs the BloodTV macOS GUI app. Optionally accepts an initial `.m3u` path or URL on the command line.
 pub fn run_gui(initial_playlist: Option<str>) -> u8 needs { Runtime } {
     run_gui_with(initial_playlist, [], .None)
@@ -65,12 +94,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     let a = App.with_samples()
     if script.is_empty() { a.system_lang = Lang.pick(bloodtv.window.preferred_languages().view_of()) }
     a.now_unix = std.time.wall_ns() / 1_000_000_000
-    let saved_raw: Option<str> = try std.sys.Fs.read_text(lib_path)
-    if saved_raw is .Some(raw) {
-        if (try std.json.decode<bloodtv.core.Library>(raw)) is .Ok(saved) {
-            a.library = saved
-        }
-    }
+    open_library(mut a, lib_path)
 
     let me = running_app()
     a.app_version = me.version.clone()
