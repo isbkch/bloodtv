@@ -109,4 +109,33 @@
     <string name="error_file">nie udało się odczytać pliku</string>
     <string name="error_file_size">plik jest za duży na playlistę</string>
     <string name="error_no_channels">w tym pliku nie ma kanałów</string>
+
+    <!-- Updates -->
+    <string name="check_for_updates">Sprawdź aktualizacje</string>
+    <string name="update_to">Aktualizuj do %1$s</string>
+    <string name="checking_for_updates">Sprawdzanie aktualizacji...</string>
+    <string name="you_have_version">Masz BloodTV %1$s.</string>
+    <string name="up_to_date">BloodTV jest aktualny</string>
+    <string name="is_latest">BloodTV %1$s to najnowsza wersja.</string>
+    <string name="update_available">Dostępny jest BloodTV %1$s</string>
+    <string name="update_keeps_data">Masz wersję %1$s. Playlisty i ulubione pozostaną bez zmian.</string>
+    <string name="update_must_allow">Android najpierw poprosi o zezwolenie na instalowanie z BloodTV.</string>
+    <string name="downloading_update">Pobieranie BloodTV %1$s...</string>
+    <string name="downloading_help">Możesz to zamknąć i oglądać dalej. Aby zainstalować aktualizację później, wybierz ją w menu bocznym.</string>
+    <string name="update_failed">Nie udało się zaktualizować</string>
+    <string name="whats_new">Co nowego</string>
+    <string name="not_now">Nie teraz</string>
+    <string name="install_update">Zainstaluj</string>
+    <string name="check_again">Sprawdź ponownie</string>
+    <string name="close">Zamknij</string>
+    <string name="auto_check_on">Sprawdzaj przy uruchomieniu: wł.</string>
+    <string name="auto_check_off">Sprawdzaj przy uruchomieniu: wył.</string>
+    <string name="github_limited">GitHub ogranicza żądania z tej sieci. Spróbuj ponownie za godzinę.</string>
+    <string name="github_unreachable">Nie można połączyć się z GitHubem. Sprawdź połączenie i spróbuj ponownie.</string>
+    <string name="github_odd_reply">GitHub przysłał nieoczekiwaną odpowiedź.</string>
+    <string name="no_apk_yet">To wydanie nie ma jeszcze pliku dla Android TV.</string>
+    <string name="download_unfinished">Pobieranie nie zostało ukończone. Sprawdź połączenie i wolne miejsce, a potem spróbuj ponownie.</string>
+    <string name="download_damaged">Pobrany plik jest uszkodzony. Nic nie zmieniono. Spróbuj ponownie.</string>
+    <string name="wrong_version">Pobrany plik nie jest oczekiwaną wersją. Nic nie zmieniono.</string>
+    <string name="no_installer">Nie udało się otworzyć instalatora Androida.</string>
 </resources>

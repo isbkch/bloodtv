@@ -118,4 +118,33 @@
     <string name="error_file">تعذّرت قراءة الملف</string>
     <string name="error_file_size">الملف أكبر من أن يكون قائمة تشغيل</string>
     <string name="error_no_channels">لا توجد قنوات في هذا الملف</string>
+
+    <!-- Updates -->
+    <string name="check_for_updates">التحقق من التحديثات</string>
+    <string name="update_to">التحديث إلى %1$s</string>
+    <string name="checking_for_updates">جارٍ التحقق من التحديثات...</string>
+    <string name="you_have_version">لديك الإصدار %1$s من BloodTV.</string>
+    <string name="up_to_date">BloodTV محدّث</string>
+    <string name="is_latest">الإصدار %1$s من BloodTV هو الأحدث.</string>
+    <string name="update_available">يتوفر BloodTV %1$s</string>
+    <string name="update_keeps_data">لديك الإصدار %1$s. تبقى قوائم التشغيل والمفضلة كما هي.</string>
+    <string name="update_must_allow">سيطلب منك Android أولًا السماح بالتثبيت من BloodTV.</string>
+    <string name="downloading_update">جارٍ تنزيل BloodTV %1$s...</string>
+    <string name="downloading_help">يمكنك إغلاق هذه النافذة ومتابعة المشاهدة. لتثبيت التحديث لاحقًا، اختره من القائمة الجانبية.</string>
+    <string name="update_failed">تعذّر التحديث</string>
+    <string name="whats_new">ما الجديد</string>
+    <string name="not_now">ليس الآن</string>
+    <string name="install_update">تثبيت التحديث</string>
+    <string name="check_again">التحقق مجددًا</string>
+    <string name="close">إغلاق</string>
+    <string name="auto_check_on">التحقق عند التشغيل: مفعّل</string>
+    <string name="auto_check_off">التحقق عند التشغيل: معطّل</string>
+    <string name="github_limited">يحدّ GitHub من الطلبات الواردة من هذه الشبكة. حاول مجددًا بعد ساعة.</string>
+    <string name="github_unreachable">تعذّر الوصول إلى GitHub. تحقق من اتصالك وحاول مجددًا.</string>
+    <string name="github_odd_reply">أرسل GitHub ردًا غير متوقع.</string>
+    <string name="no_apk_yet">لا يتوفر هذا الإصدار لأجهزة Android TV بعد.</string>
+    <string name="download_unfinished">لم يكتمل التنزيل. تحقق من اتصالك ومن المساحة الحرة، ثم حاول مجددًا.</string>
+    <string name="download_damaged">الملف المنزّل تالف. لم يتغير شيء. حاول مجددًا.</string>
+    <string name="wrong_version">الملف المنزّل ليس الإصدار المتوقع. لم يتغير شيء.</string>
+    <string name="no_installer">تعذّر فتح مثبّت التطبيقات في Android.</string>
 </resources>

@@ -138,7 +138,7 @@ private fun codeStyle(): TextStyle =
     LocalTextStyle.current.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left)
 
 @Composable
-private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel) {
+internal fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel) {
     val state by vm.state.collectAsState()
     val screens = rememberSaveableStateHolder()
 
@@ -203,6 +203,27 @@ private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel) {
 
         if (state.showLanguageDialog) {
             LanguageDialog(onDismiss = { vm.openLanguageDialog(false) }, onChanged = onLanguageChanged)
+        }
+
+        if (state.showUpdateDialog) {
+            val context = LocalContext.current
+            val page = (state.update as? UpdateStage.Available)?.release?.pageUrl
+            UpdateDialog(
+                stage = state.update,
+                installed = state.installedVersion,
+                checksAtLaunch = state.updateCheckAtLaunch,
+                mustAllow = !context.packageManager.canRequestPackageInstalls(),
+                notes = remember(page) { page?.let { Updates.page(context, it) } },
+                onNotes = { page -> runCatching { context.startActivity(page) }.getOrNull() },
+                onInstall = { vm.installUpdate() },
+                onCheck = { vm.checkForUpdate() },
+                onChecksAtLaunch = { vm.setUpdateCheckAtLaunch(it) },
+                onDismiss = { vm.openUpdateDialog(false) },
+            )
+            LaunchedEffect(state.installNow) {
+                val apk = state.installNow ?: return@LaunchedEffect
+                vm.installerOpened(runCatching { context.startActivity(Updates.installer(context, apk)) }.isSuccess)
+            }
         }
     }
 }
@@ -341,6 +362,22 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                         selected = false,
                         onClick = { vm.openLanguageDialog(true) },
                     )
+                }
+
+                if (state.canUpdate) {
+                    item {
+                        val version = when (val update = state.update) {
+                            is UpdateStage.Available -> update.release.version
+                            is UpdateStage.Downloading -> update.release.version
+                            else -> null
+                        }
+                        SidebarItem(
+                            label = if (version != null) words(R.string.update_to, version) else words(R.string.check_for_updates),
+                            badge = "",
+                            selected = version != null,
+                            onClick = { vm.openUpdateDialog(true) },
+                        )
+                    }
                 }
 
                 if (state.sources.isNotEmpty()) {
@@ -1305,7 +1342,7 @@ private fun SectionHeading(title: String) {
 }
 
 @Composable
-private fun TvActionButton(
+internal fun TvActionButton(
     label: String,
     accent: Boolean,
     modifier: Modifier = Modifier,
@@ -1573,7 +1610,7 @@ private fun EpgUrlDialog(
 
 /** A dialog's buttons in our own row: `dismissButton` loses the gap between them in Arabic. */
 @Composable
-private fun DialogButtons(buttons: @Composable RowScope.() -> Unit) {
+internal fun DialogButtons(buttons: @Composable RowScope.() -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = buttons)
 }
 

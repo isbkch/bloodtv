@@ -17,17 +17,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.ConnectException
-import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
-
-private class HttpStatusException(val code: Int) : Exception("HTTP $code")
 
 const val SYNC_ADDRESS_EXAMPLE = "192.168.1.42:54321/A7K9M2"
 
@@ -90,13 +87,24 @@ data class BloodTvUiState(
     val showEpgDialog: Boolean = false,
     val showSyncDialog: Boolean = false,
     val showLanguageDialog: Boolean = false,
+    /** Whether releases install over this build. */
+    val canUpdate: Boolean = false,
+    val installedVersion: String = "",
+    val update: UpdateStage = UpdateStage.Idle,
+    val updateCheckAtLaunch: Boolean = true,
+    val showUpdateDialog: Boolean = false,
+    /** A downloaded update that Android's installer should open now. */
+    val installNow: File? = null,
 ) {
     /** The channels that previous, next and the mini-guide move through. */
     fun zapList(): List<Channel> =
         if (visibleIndices.isEmpty()) channels else visibleIndices.mapNotNull { channels.getOrNull(it) }
 }
 
-class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
+class BloodTvViewModel @JvmOverloads constructor(
+    app: Application,
+    private val updates: Updates = Updates(app),
+) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("bloodtv_prefs", Context.MODE_PRIVATE)
     private val localPlaylists = LocalPlaylists(app)
     private val _state = MutableStateFlow(BloodTvUiState())
@@ -131,12 +139,73 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 sources = savedSources,
                 activeSourceIndex = activeIdx,
                 epgUrl = savedEpgUrl,
+                canUpdate = updates.supported,
+                installedVersion = updates.installed,
+                updateCheckAtLaunch = prefs.getBoolean("update_check_at_launch", true),
                 status = UiText.of(R.string.sample_streams, ver, sample.channels.size),
             )
         }
 
         if (activeIdx in savedSources.indices) {
             loadSource(activeIdx)
+        }
+        if (_state.value.updateCheckAtLaunch) checkForUpdate(atLaunch = true)
+    }
+
+    fun openUpdateDialog(open: Boolean) {
+        // An update that finishes downloading later doesn't open the installer over a channel.
+        _state.update { it.copy(showUpdateDialog = open, installNow = null) }
+        if (open && _state.value.update !is UpdateStage.Available) checkForUpdate()
+    }
+
+    fun setUpdateCheckAtLaunch(on: Boolean) {
+        prefs.edit().putBoolean("update_check_at_launch", on).apply()
+        _state.update { it.copy(updateCheckAtLaunch = on) }
+    }
+
+    fun checkForUpdate(atLaunch: Boolean = false) {
+        val now = _state.value
+        if (!now.canUpdate || now.update is UpdateStage.Checking || now.update is UpdateStage.Downloading) return
+        _state.update { it.copy(update = UpdateStage.Checking) }
+        viewModelScope.launch {
+            val res = inBackground {
+                val found = updates.latest()
+                when {
+                    !found.newer -> UpdateStage.UpToDate.also { updates.clear() }
+                    updates.canDownload(found.release) -> UpdateStage.Available(found.release)
+                    else -> UpdateStage.Failed(UiText.of(R.string.no_apk_yet))
+                }
+            }
+            val stage = res.getOrElse { UpdateStage.Failed(explain(it)) }
+            _state.update {
+                // Nobody asked, so a failure at launch isn't worth a message.
+                val quiet = atLaunch && !it.showUpdateDialog && stage is UpdateStage.Failed
+                it.copy(update = if (quiet) UpdateStage.Idle else stage)
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val release = (_state.value.update as? UpdateStage.Available)?.release ?: return
+        _state.update { it.copy(update = UpdateStage.Downloading(release)) }
+        viewModelScope.launch {
+            val res = inBackground { updates.download(release) }
+            _state.update {
+                val err = res.exceptionOrNull()
+                it.copy(
+                    update = if (err != null && it.showUpdateDialog) UpdateStage.Failed(explain(err)) else UpdateStage.Available(release),
+                    installNow = res.getOrNull().takeIf { _ -> it.showUpdateDialog },
+                )
+            }
+        }
+    }
+
+    fun installerOpened(opened: Boolean) {
+        _state.update {
+            it.copy(
+                installNow = null,
+                update = if (opened) it.update else UpdateStage.Failed(UiText.of(R.string.no_installer)),
+            )
         }
     }
 
@@ -325,7 +394,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             put("resume_positions", resArr)
             put("epg_url", s.epgUrl)
         }
-        val outFile = java.io.File(getApplication<Application>().filesDir, "bloodtv-backup.json")
+        val outFile = File(getApplication<Application>().filesDir, "bloodtv-backup.json")
         outFile.writeText(root.toString(2))
         _state.update { it.copy(status = UiText.of(R.string.exported_to, outFile.absolutePath)) }
         return outFile.absolutePath
@@ -724,31 +793,5 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             obj.put(k, v)
         }
         prefs.edit().putString("resume_positions_json", obj.toString()).apply()
-    }
-
-    private fun httpGetBytes(urlStr: String): ByteArray {
-        val opened = URL(urlStr).openConnection() as? HttpURLConnection ?: throw MalformedURLException(urlStr)
-        val conn = opened.apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "BloodTV/0.9.0 (Android TV)")
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) throw HttpStatusException(code)
-            conn.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    out.write(buf, 0, n)
-                }
-                return out.toByteArray()
-            }
-        } finally {
-            conn.disconnect()
-        }
     }
 }

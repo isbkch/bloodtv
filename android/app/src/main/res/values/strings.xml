@@ -119,4 +119,33 @@
     <string name="error_file">couldn\'t read the file</string>
     <string name="error_file_size">the file is too big for a playlist</string>
     <string name="error_no_channels">no channels in this file</string>
+
+    <!-- Updates -->
+    <string name="check_for_updates">Check for Updates</string>
+    <string name="update_to">Update to %1$s</string>
+    <string name="checking_for_updates">Checking for Updates...</string>
+    <string name="you_have_version">You have BloodTV %1$s.</string>
+    <string name="up_to_date">BloodTV Is Up to Date</string>
+    <string name="is_latest">BloodTV %1$s is the latest version.</string>
+    <string name="update_available">BloodTV %1$s Is Available</string>
+    <string name="update_keeps_data">You have %1$s. Your playlists and favorites stay as they are.</string>
+    <string name="update_must_allow">Android will first ask you to allow installs from BloodTV.</string>
+    <string name="downloading_update">Downloading BloodTV %1$s...</string>
+    <string name="downloading_help">You can close this and keep watching. To install the update later, choose it in the side menu.</string>
+    <string name="update_failed">Couldn\'t Update</string>
+    <string name="whats_new">What\'s New</string>
+    <string name="not_now">Not Now</string>
+    <string name="install_update">Install Update</string>
+    <string name="check_again">Check Again</string>
+    <string name="close">Close</string>
+    <string name="auto_check_on">Check at launch: On</string>
+    <string name="auto_check_off">Check at launch: Off</string>
+    <string name="github_limited">GitHub is limiting requests from this network. Try again in an hour.</string>
+    <string name="github_unreachable">Couldn\'t reach GitHub. Check your connection and try again.</string>
+    <string name="github_odd_reply">GitHub sent an unexpected reply.</string>
+    <string name="no_apk_yet">This release has no Android TV download yet.</string>
+    <string name="download_unfinished">The download didn\'t finish. Check your connection and free space, then try again.</string>
+    <string name="download_damaged">The download was damaged. Nothing was changed. Try again.</string>
+    <string name="wrong_version">The download isn\'t the expected version. Nothing was changed.</string>
+    <string name="no_installer">Couldn\'t open Android\'s installer.</string>
 </resources>
