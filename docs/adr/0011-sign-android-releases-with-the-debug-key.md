@@ -12,7 +12,7 @@ Sign release builds with the standard Android debug key until a dedicated releas
 
 ## Status
 
-Accepted as a stopgap. A dedicated keystore is an open v1.0.0 item in the README.
+Superseded by [0024](0024-sign-android-releases-with-a-release-key.md). It was accepted as a stopgap.
 
 ## Consequences
 

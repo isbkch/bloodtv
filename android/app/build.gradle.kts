@@ -37,8 +37,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Sign release APK with debug key by default when no custom keystore is configured
-            // so sideloading on Android TV works out of the box.
+            // Lets anyone build an APK that installs. scripts/build_android signs published ones again with the
+            // release key, because Gradle can't add android/release-key.lineage to the signature.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

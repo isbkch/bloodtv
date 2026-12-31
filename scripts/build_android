@@ -1,8 +1,42 @@
 #!/usr/bin/env bash
+# Builds the Android TV APK into build/. With the release key it is BloodTV-<version>-android-tv-arm64.apk, ready to
+# publish. Without it (CI, contributors) the APK keeps Gradle's debug signature and its name ends in -dev.apk: it
+# installs, but not over a published version.
+#
+# Environment:
+#   BLOODTV_ANDROID_KEYSTORE           the release key (default: ~/.config/bloodtv/android-release.p12, if it exists;
+#                                      set it to nothing for a -dev build)
+#   BLOODTV_ANDROID_KEYSTORE_PASSWORD  its password (default: the macOS Keychain item "bloodtv-android-release")
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${VERSION:-0.9.0}"
+
+# android/release-key.lineage is the debug key's signed approval of this certificate. Up to v0.9.0 releases were signed
+# with that debug key, and Android 9 and later need the approval to install the new ones over them.
+RELEASE_CERT="3eb4ee9ecf5bafc62a88cdba16b6a7254aab75836ddf735d1e8f93e0e41e6a62"
+LINEAGE="$ROOT/android/release-key.lineage"
+
+# Find the key and its password now, so that a mistake doesn't wait for the end of the build.
+KEYSTORE="${BLOODTV_ANDROID_KEYSTORE:-}"
+if [[ -z "${BLOODTV_ANDROID_KEYSTORE+set}" && -f "$HOME/.config/bloodtv/android-release.p12" ]]; then
+    KEYSTORE="$HOME/.config/bloodtv/android-release.p12"
+fi
+if [[ -n "$KEYSTORE" ]]; then
+    if [[ ! -f "$KEYSTORE" ]]; then
+        echo "error: no release key at $KEYSTORE" >&2
+        exit 1
+    fi
+    if [[ -z "${BLOODTV_ANDROID_KEYSTORE_PASSWORD:-}" ]]; then
+        BLOODTV_ANDROID_KEYSTORE_PASSWORD="$(security find-generic-password -s bloodtv-android-release -w 2>/dev/null || true)"
+    fi
+    if [[ -z "$BLOODTV_ANDROID_KEYSTORE_PASSWORD" ]]; then
+        echo "error: no password for $KEYSTORE; set BLOODTV_ANDROID_KEYSTORE_PASSWORD" >&2
+        exit 1
+    fi
+    # Not exported: only apksigner gets it, not Gradle.
+    export -n BLOODTV_ANDROID_KEYSTORE_PASSWORD
+fi
 
 export PATH="$HOME/.blood/bin:$PATH"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -46,8 +80,35 @@ echo "==> 3/3 Building Android TV Release APK"
 (cd "$ROOT/android" && ./gradlew :app:assembleRelease --no-daemon)
 
 APK_SRC="$ROOT/android/app/build/outputs/apk/release/app-release.apk"
-APK_DST="$ROOT/build/BloodTV-${VERSION}-android-tv-arm64.apk"
-cp "$APK_SRC" "$APK_DST"
+RELEASE_APK="$ROOT/build/BloodTV-${VERSION}-android-tv-arm64.apk"
+DEV_APK="$ROOT/build/BloodTV-${VERSION}-android-tv-arm64-dev.apk"
+# scripts/bundle --dmg lists the release APK in SHA256SUMS.txt, so an older build must not stay behind.
+rm -f "$RELEASE_APK" "$DEV_APK"
+
+if [[ -n "$KEYSTORE" ]]; then
+    echo "==> Signing with the release key"
+    APKSIGNER="$(ls -d "$ANDROID_HOME/build-tools"/*/ | sort -V | tail -n 1)apksigner"
+    SIGNED="$ROOT/build/signing.apk"
+    trap 'rm -f "$SIGNED"' EXIT
+    # v3 is the only scheme that carries the approval, and every supported Android version (9+) reads it.
+    BLOODTV_ANDROID_KEYSTORE_PASSWORD="$BLOODTV_ANDROID_KEYSTORE_PASSWORD" "$APKSIGNER" sign \
+        --ks "$KEYSTORE" --ks-pass env:BLOODTV_ANDROID_KEYSTORE_PASSWORD \
+        --lineage "$LINEAGE" --rotation-min-sdk-version 28 \
+        --v1-signing-enabled false --v2-signing-enabled false --v3-signing-enabled true --v4-signing-enabled false \
+        --out "$SIGNED" "$APK_SRC"
+    certs="$("$APKSIGNER" verify --min-sdk-version 28 --print-certs "$SIGNED")"
+    if ! grep -q "certificate SHA-256 digest: $RELEASE_CERT" <<<"$certs"; then
+        echo "error: $KEYSTORE is not BloodTV's release key" >&2
+        echo "$certs" >&2
+        exit 1
+    fi
+    APK_DST="$RELEASE_APK"
+    mv "$SIGNED" "$APK_DST"
+else
+    echo "==> No release key: keeping the debug signature. Do not publish this APK."
+    APK_DST="$DEV_APK"
+    cp "$APK_SRC" "$APK_DST"
+fi
 
 ls -lh "$APK_DST"
 shasum -a 256 "$APK_DST"
