@@ -61,6 +61,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
   - Raw `.ts` and extensionless IPTV live endpoints stream through the **live MPEG-TS → HLS segmenter** (`TS -> HLS Relay`).
 - **Single-connection friendly channel zapping:** Switching channels bumps an atomic generation counter that cancels the previous upstream `NSURLSession` stream immediately, preventing HTTP 403/509 kicks on single-connection IPTV accounts.
 - **Real-world M3U / M3U8 support:** Handles `#EXTINF` attributes (`tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, including commas inside quoted values), `#EXTGRP`, `#EXTVLCOPT:http-user-agent` / `http-referrer`, and Kodi-style `url|User-Agent=...&Referer=...` pipe options — from both local files (native `NSOpenPanel`) and remote URLs.
+- **Groups in the side menu:** On the desktop apps, Live TV, Movies and Series open in place to show every group your provider sends.
 - **Instant fuzzy search & keyboard control:** Built-in fuzzy ranking (`pkg/fuzzy`), group filters, persistent favorites and recents, and full keyboard navigation.
 - **Private by default:** Ephemeral `NSURLSession` (no cookies, no disk cache) and zero telemetry. The relay listens on the Mac’s network interfaces, but serves other devices only during AirPlay with a token specific to the current channel. Use a trusted LAN: relayed media travels over HTTP, even though the proxy hides provider URLs. The macOS app asks GitHub for the latest release at launch; turn that off in the update dialog (`Cmd+U`).
 

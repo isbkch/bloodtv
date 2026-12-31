@@ -721,7 +721,7 @@ test "clicking sidebar group name and channel row name triggers filter and playb
     let _ = scene.step_outline_with(a, mut shell, text, draw)
 
     // Click the left-hand label text ("Movies") of sidebar group item g_1, not its count badge.
-    let grp_lbl_id = ui.key("root").child("guide").child("sidebar").child("groups_scroll").child("groups_list").child("g_1").child("lbl")
+    let grp_lbl_id = ui.key("root").child("guide").child("sidebar").child("groups_scroll_0").child("groups_list").child("g_1").child("lbl")
     let .Some(grp_rect) = scene.rect_of(grp_lbl_id) else { assert false; return }
     let gx = grp_rect.x + grp_rect.w * 0.25
     let gy = grp_rect.y + grp_rect.h * 0.5
@@ -856,4 +856,123 @@ test "Zap moves on from the playing channel after the list changes, and never pa
     a.pending = []
     a.hear(.Zap(1))
     assert a.pending[0] is .PlayChannel(_, 3)
+}
+
+/// Live, film and series groups, with one name ("Movies") shared by a live and a film group.
+priv fn mixed_channels() -> Vec<bloodtv.core.Channel> {
+    [
+        bloodtv.core.Channel { name: "Film channel", url: "http://ex/l1", group: "Movies" }
+        bloodtv.core.Channel { name: "News 1", url: "http://ex/l2", group: "News" }
+        bloodtv.core.Channel { name: "Dune", url: "http://ex/v1", group: "Movies", is_vod: true }
+        bloodtv.core.Channel { name: "Heat", url: "http://ex/v2", group: "Movies · Action", is_vod: true }
+    ]
+}
+
+priv fn mixed_app() -> App {
+    let a = App.with_samples()
+    let series: Vec<bloodtv.core.SeriesItem> = []
+    for i in 0..250u64 {
+        series.push(bloodtv.core.SeriesItem { series_id: "${i}", name: "Show ${i}", group: if i < 10 { "Drama" } else { "Comedy" } })
+    }
+    a.show_playlist("k", "Mixed", mixed_channels(), move series)
+    a
+}
+
+test "menu sections open one at a time, and the open one closes on a second click" {
+    let a = mixed_app()
+    assert a.has_sections() && a.filter == .All && a.open_section == .Some(.Live)
+    assert a.groups.len() == 2 && a.vod_groups.len() == 2 && a.series_groups.len() == 2
+
+    // Live TV is already open after loading, but not what is showing: the first click shows it
+    a.hear(.ToggleSection(.Live))
+    assert a.open_section == .Some(.Live) && a.filter == .Live && a.visible == [0, 1]
+    a.hear(.ToggleSection(.Live))
+    assert a.open_section is .None && a.filter == .Live
+
+    // Opening one starts the menu at its top; closing one leaves it where it is
+    let turn = a.menu_turn
+    a.hear(.ToggleSection(.Movies))
+    assert a.open_section == .Some(.Movies) && a.filter == .Vod && a.visible == [2, 3] && a.menu_turn == turn + 1
+    a.hear(.SelectFilter(.VodGroup("Movies")))
+    assert a.visible == [2]
+    a.hear(.ToggleSection(.Movies))
+    assert a.open_section is .None && a.filter == .VodGroup("Movies") && a.menu_turn == turn + 1
+
+    // The live group of the same name holds only the live channel
+    a.hear(.SelectFilter(.Group("Movies")))
+    assert a.visible == [0]
+}
+
+test "series are paged, by group and by search, and closing one returns to its page" {
+    let a = mixed_app()
+    a.library.playlists = [bloodtv.core.PlaylistSource { name: "Mixed", location: "http://xt", is_xtream: true }]
+    a.shown_key = playlist_cache_key(a.library.playlists[0])
+    a.hear(.ToggleSection(.Series))
+    assert a.on_series() && a.shown_count() == 250 && a.page_count() == 3
+    a.hear(.SetPage(2))
+    assert a.page == 2
+    a.hear(.OpenSeries(249))
+    assert a.active_series is .Some(open) && open.name == "Show 249"
+    a.hear(.CloseSeries)
+    assert a.page == 2
+
+    // A search with fewer pages, then choosing a group while a series is open
+    a.hear(.SetSearch("Show 249"))
+    assert a.page == 0
+    a.hear(.ClearSearch)
+    a.hear(.OpenSeries(0))
+    a.hear(.SelectFilter(.SeriesGroup("Drama")))
+    assert a.active_series is .None && !a.loading_series_info
+    assert a.on_series() && a.shown_count() == 10 && a.page_count() == 1
+    a.hear(.SetSearch("Show 20"))
+    assert a.visible_series.is_empty() || a.visible_series[0] < 10
+}
+
+test "a playlist with one kind of content has no sections, and one with series always does" {
+    let a = App.with_samples()
+    assert !a.has_sections()
+    let films: Vec<bloodtv.core.Channel> = []
+    for ch in mixed_channels() {
+        if ch.is_vod { films.push(ch.clone()) }
+    }
+    a.show_playlist("f", "Films", films.clone(), [])
+    assert !a.has_sections() && a.groups.is_empty() && a.vod_groups.len() == 2
+    a.show_playlist("m", "Mixed", mixed_channels(), [])
+    assert a.has_sections() && a.open_section == .Some(.Live)
+
+    // Without live channels the first section there is opens
+    let one = bloodtv.core.SeriesItem { series_id: "1", name: "One", group: "Drama" }
+    a.show_playlist("fs", "Films and series", move films, [one.clone()])
+    assert a.has_sections() && a.open_section == .Some(.Movies)
+    a.show_playlist("s", "Series", [], [one])
+    assert a.has_sections() && a.open_section == .Some(.Series)
+}
+
+test "clicking a section and then a group in the side menu shows that group" {
+    let a = mixed_app()
+    let scene = ui.Scene.new<Msg>(1280.0, 800.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(a, mut shell, ui.OutlineText {}, draw)
+    click_menu(mut a, mut scene, mut shell, "sec_movies")
+    assert a.filter == .Vod && a.open_section == .Some(.Movies)
+    click_menu(mut a, mut scene, mut shell, "m_1")
+    assert a.filter == .VodGroup("Movies · Action") && a.visible == [3]
+    click_menu(mut a, mut scene, mut shell, "sec_series")
+    click_menu(mut a, mut scene, mut shell, "s_0")
+    assert a.filter == .SeriesGroup("Drama") && a.shown_count() == 10
+}
+
+/// Clicks the label of a side menu row, then lays the window out again.
+priv fn click_menu(mut a: App, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell, key: str) {
+    let list = ui.key("root").child("guide").child("sidebar").child("groups_scroll_${a.menu_turn}").child("groups_list")
+    let .Some(r) = scene.rect_of(list.child(key).child("lbl")) else { assert false; return }
+    let x = r.x + r.w * 0.25
+    let y = r.y + r.h * 0.5
+    for down in [true, false] {
+        scene.input_with(mut a, if down { ui.Input.Down { x, y } } else { ui.Input.Up { x, y } }, draw, { mut s, move m, move cmds =>
+            s.hear(move m)
+            cmds
+        })
+    }
+    let _ = scene.step_outline_with(a, mut shell, ui.OutlineText {}, draw)
 }

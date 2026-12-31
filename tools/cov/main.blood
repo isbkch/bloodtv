@@ -185,7 +185,10 @@ priv fn run_core_suite() {
     let _ = xcfg.series_stream_url("10", "mp4")
     let _ = xcfg.series_info_url("12")
     let xser = bloodtv.core.parse_xtream_series("[{\"series_id\":12,\"name\":\"Show\",\"category_id\":\"1\"}]", xcats)
-    let _ = bloodtv.core.filter_series(xser.view_of(), "sh")
+    let _ = bloodtv.core.filter_series(xser.view_of(), "", "sh")
+    let _ = bloodtv.core.filter_kind(xvod.view_of(), true, "", "")
+    let _ = bloodtv.core.kind_group_counts(xvod.view_of(), true)
+    let _ = bloodtv.core.series_group_counts(xser.view_of())
     let xsinfo = bloodtv.core.parse_xtream_series_info(xcfg, "12", "{\"info\":{\"name\":\"Show\"},\"episodes\":{\"1\":[{\"id\":\"10\",\"episode_num\":1,\"title\":\"Ep1\",\"container_extension\":\"mp4\"}]}}")
     if !xsinfo.episodes.is_empty() {
         let ep_ch = xsinfo.episodes[0].to_channel("Show")
@@ -756,7 +759,11 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = a.takes_load(shown_key)
     let _ = a.takes_load("gone")
     let _ = a.takes_series(shown_key, "12")
-    a.hear(.SelectFilter(.Series))
+    a.hear(.ToggleSection(.Live))
+    a.hear(.ToggleSection(.Live))
+    a.hear(.ToggleSection(.Series))
+    let _ = a.has_sections()
+    let _ = a.shown_count()
     a.hear(.OpenSeries(0))
     a.set_series_info(bloodtv.core.SeriesInfo {
         series_id: "12"

@@ -26,7 +26,7 @@ blood test --list
 
 # Render a UI page to PNG without opening a window
 ./build/BloodTV.app/Contents/MacOS/bloodtv look guide out.png [en|ar|tr]
-# pages: guide tvguide player airplay dialog xtream epg float update about language sync series notice narrow
+# pages: guide tvguide player airplay dialog xtream epg float update about language sync series sections notice narrow
 ```
 
 `build_android` needs the Android SDK 35, NDK 27, CMake 3.22.1 and JDK 21. On Linux, set `BLOOD_CC` to a Clang >= 19 when the system one is older. CI runs `blood check`, `scripts/coverage` and `scripts/bundle` on macOS; `setup_linux_deps`, `blood check`, `scripts/coverage` and `scripts/bundle_linux` on Linux; `blood check`, `blood test` and `scripts/bundle_windows` on Windows; and `scripts/build_android` on Linux. On Windows, check the repo out with LF line endings (`core.autocrlf false`).

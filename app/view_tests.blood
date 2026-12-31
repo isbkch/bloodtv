@@ -86,6 +86,36 @@ test "cached guide rows and sidebar items never go stale" {
     }
 }
 
+test "side menu sections never go stale, list every group, and drop the prefix they repeat" {
+    let a = App {}
+    let chs: Vec<bloodtv.core.Channel> = [bloodtv.core.Channel { name: "Film", url: "http://ex/f", group: "Movies · Films 2026", is_vod: true }]
+    for i in 0..300u64 { chs.push(bloodtv.core.Channel { name: "Ch ${i}", url: "http://ex/${i}", group: "Live group ${i}." }) }
+    let series: Vec<bloodtv.core.SeriesItem> = []
+    for i in 0..150u64 { series.push(bloodtv.core.SeriesItem { series_id: "${i}", name: "Show ${i}.", group: "Drama" }) }
+    a.show_playlist("k", "P", move chs, move series)
+    assert text_on_screen(a).contains("Live group 299.")
+
+    let v = ui.View.empty<Msg>(1280.0, 800.0)
+    assert matches_fresh_view(a, mut v)
+    for s in [Section.Movies, .Movies, .Series, .Live] {
+        a.hear(.ToggleSection(s))
+        for code in ["ar", "en"] {
+            a.hear(.SetLanguage(code.clone()))
+            assert matches_fresh_view(a, mut v)
+        }
+    }
+    a.hear(.ToggleSection(.Movies))
+    let films = text_on_screen(a)
+    assert films.contains("Films 2026") && !films.contains("Live group 299.")
+
+    // Series past the first page can be reached, and are counted as series
+    a.hear(.ToggleSection(.Series))
+    assert text_on_screen(a).contains("150 series") && !text_on_screen(a).contains("Show 149.")
+    a.hear(.SetPage(1))
+    assert text_on_screen(a).contains("Show 149.") && !text_on_screen(a).contains("Show 0.")
+    assert matches_fresh_view(a, mut v)
+}
+
 test "platform copy names the right player, modifier key and updater" {
     let mac = std.os.target() is .MacOs
     let (os, engine) = match std.os.target() { .MacOs => ("macOS", "AVFoundation"), .Windows => ("Windows", "Media Foundation"), _ => ("Linux", "mpv") }

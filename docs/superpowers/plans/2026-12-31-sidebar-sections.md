@@ -30,7 +30,7 @@ filters that name both the kind and the group. `view.blood` draws from that. No 
 - `filter_kind(channels: [Channel], is_vod: bool, group: str, query: str) -> Vec<u64>`; an empty `group` means all.
   `filter_vod_channels(channels, query)` stays and calls it.
 - `filter_series(series: [SeriesItem], group: str, query: str) -> Vec<u64>`: `group` is new.
-- [ ] Tests first: "groups and filters keep live channels, films and series apart".
+- [x] Tests first: "groups and filters keep live channels, films and series apart".
 
 ### Task 2: state (`app/model.blood`, `app/app_tests.blood`)
 
@@ -41,7 +41,7 @@ filters that name both the kind and the group. `view.blood` draws from that. No 
 - `App.has_sections() -> bool`: there are series, or both live channels and films. `App.on_series() -> bool`.
   `App.shown_count() -> u64`: rows behind the page buttons, series or channels.
 - Choosing any filter closes an open series and goes to page 0. `CloseSeries` keeps the page.
-- [ ] Tests first: opening and closing, first click after loading, same names, paging 250 series, single-kind playlists.
+- [x] Tests first: opening and closing, first click after loading, same names, paging 250 series, single-kind playlists.
 
 ### Task 3: menu and series pages (`app/view.blood`, `app/text.blood`, `app/run.blood`, tests)
 
@@ -50,7 +50,7 @@ filters that name both the kind and the group. `view.blood` draws from that. No 
 - The series list draws the current page and the page bar. The heading counts series, not channels, while on series.
 - Text: `LiveTv` and `SeriesCount(u64)`.
 - `look sections`: a playlist with all three kinds, Movies open.
-- [ ] Tests: click a section and a group in the scene; cached rows match fresh ones; time 2,000 groups.
+- [x] Tests: click a section and a group in the scene; cached rows match fresh ones; time 2,000 groups.
 
 ### Task 4: finish
 
