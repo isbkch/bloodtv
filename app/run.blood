@@ -727,7 +727,9 @@ priv fn window_loop(
                         a.tell(why)
                     } else {
                         a.plane_attached = shows_picture(screen)
+                        let auto_retries = a.retries_used(ch)
                         a.watching = .Some(Watching {
+                            auto_retries
                             channel: ch
                             visible_index: vis_idx
                             play_url: play_url
@@ -1053,16 +1055,11 @@ priv fn window_loop(
                         }
                     }
                     if unshown is .Some(codec) { next_err = .Some(.LivePictureUnsupported(codec)) }
-                    if next_stage == .Buffering {
-                        w.buffering_ticks += 1
-                        if w.buffering_ticks >= 85 && w.auto_retries < 2 {
-                            w.buffering_ticks = 0
-                            w.auto_retries += 1
-                            a.pending.push(.PlayChannel(w.channel.clone(), w.visible_index))
-                        }
-                    } else {
-                        w.buffering_ticks = 0
+                    if w.wants_reconnect(next_stage, a.now_unix) {
+                        a.pending.push(.PlayChannel(w.channel.clone(), w.visible_index))
                     }
+                    // Goes away by itself if the stream comes back.
+                    if next_err is .None && w.gave_up() { next_err = .Some(.PlaybackFailed) }
 
                     let nn = a.epg.now_next(w.channel.id, a.now_unix)
                     let sub = match nn.now {
