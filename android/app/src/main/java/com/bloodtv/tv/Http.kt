@@ -19,7 +19,7 @@ internal fun httpGet(url: String, out: OutputStream, limit: Long = Long.MAX_VALU
         connectTimeout = 15_000
         readTimeout = 30_000
         instanceFollowRedirects = true
-        setRequestProperty("User-Agent", "BloodTV/0.9.0 (Android TV)")
+        setRequestProperty("User-Agent", "BloodTV/0.10.0 (Android TV)")
     }
     try {
         val code = conn.responseCode

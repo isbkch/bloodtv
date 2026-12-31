@@ -2,9 +2,9 @@
 
 # BloodTV
 
-**A 4.4 MB macOS download, a 4.5 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.5 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
+**A 4.4 MB macOS download, a 4.5 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.6 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
 
-Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Media Foundation / Direct3D 12 / WinHTTP on Windows, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
+Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Media Foundation / Direct3D 12 / WinHTTP on Windows, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (894 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
 
 <p>
   <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/download.svg" width="290" height="46" alt="Download BloodTV for macOS (Apple Silicon)"></a>
@@ -13,7 +13,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
 <p><strong>Website: <a href="https://bloodtv.isbkch.me">bloodtv.isbkch.me</a></strong></p>
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.9.0"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.10.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
   <img src="docs/images/badges/size.svg" alt="bundle: 8.2 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
@@ -112,7 +112,7 @@ Later versions install from inside the app: choose **Check for Updates** in the 
 
 ### Windows (10 and 11, 64-bit)
 
-1. Download `BloodTV-0.9.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest) (4.5 MB).
+1. Download `BloodTV-0.10.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest) (4.5 MB).
 2. Right-click it, choose **Extract All**, and run `BloodTV\BloodTV.exe`. There is nothing to install.
 3. The app is not code-signed yet, so Windows SmartScreen may stop the first launch: choose **More info**, then **Run anyway**.
 
@@ -131,20 +131,20 @@ Not on Windows yet: subtitles, media keys, AirPlay, and in-app updates (download
 
 ### Linux (x86_64, Wayland or X11)
 
-Download `bloodtv_0.9.0_amd64.deb` or `BloodTV-0.9.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
+Download `bloodtv_0.10.0_amd64.deb` or `BloodTV-0.10.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
 
 Needs a processor with AVX2, which most PCs since 2013 have.
 
 Debian / Ubuntu (pulls in `mpv`, libcurl and the Vulkan/font libraries):
 
 ```sh
-sudo apt install ./bloodtv_0.9.0_amd64.deb
+sudo apt install ./bloodtv_0.10.0_amd64.deb
 ```
 
 Any other distribution: install `mpv`, libcurl, a Vulkan driver (Mesa), Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig, then unpack and run:
 
 ```sh
-tar -xzf BloodTV-0.9.0-linux-x86_64.tar.gz
+tar -xzf BloodTV-0.10.0-linux-x86_64.tar.gz
 ./BloodTV/bloodtv
 ```
 
@@ -152,13 +152,13 @@ On Linux the guide, search, EPG and TV Guide are drawn by BloodTV; channels play
 
 ### Android TV (64-bit `arm64-v8a`, Android 9+ / API 28+)
 
-Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 621 KB Blood `libbloodtv_core.so` engine):
+Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 894 KB Blood `libbloodtv_core.so` engine):
 
-1. **[Download `BloodTV-0.9.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.5 MB).
+1. **[Download `BloodTV-0.10.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.6 MB).
 2. Sideload over ADB (or install via a TV file manager):
 
 ```sh
-adb install -r BloodTV-0.9.0-android-tv-arm64.apk
+adb install -r BloodTV-0.10.0-android-tv-arm64.apk
 ```
 
 Versions after v0.9.0 update themselves: choose **Update to …** in the side menu when it appears, or **Check for Updates** to look now. BloodTV checks the download, then Android asks you to confirm, and the first time also to allow installs from BloodTV. v0.9.0 and older can't do this, so sideload the new version over them once.
@@ -295,7 +295,7 @@ BloodTV is organized into 8 cleanly separated Blood packages plus the Android TV
 | Package | Responsibility |
 | :--- | :--- |
 | [`core/`](core/) | Pure logic (zero FFI): M3U/M3U8 parser, Xtream Codes Live/VOD decoders, XMLTV EPG & gzip, fuzzy search, and 188-byte MPEG-TS → Live HLS segmenter |
-| [`core_ffi/`](core_ffi/) | Stateless C-ABI shared library (`libbloodtv_core.so`, 621 KB stripped ARM64) cross-compiled with `blood build --emit cdylib --target aarch64-linux-android` |
+| [`core_ffi/`](core_ffi/) | Stateless C-ABI shared library (`libbloodtv_core.so`, 894 KB stripped ARM64) cross-compiled with `blood build --emit cdylib --target aarch64-linux-android` |
 | [`android/`](android/) | Android TV APK (Jetpack Compose 10-foot D-Pad UI + Media3 ExoPlayer + thin C JNI bridge to `libbloodtv_core.so`) |
 | [`sources/`](sources/) | Networking: macOS `NSURLSession`, Linux libcurl (`curl_shim.c`), Windows WinHTTP (`winhttp_shim.c`) — one-shot HTTP GET + live chunked streaming with custom headers |
 | [`relay/`](relay/) | Token-protected HTTP server serving live segmented `.m3u8`/`.ts` and proxied HLS playlists to the Mac and AirPlay receivers |

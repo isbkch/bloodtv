@@ -767,7 +767,7 @@ test "about dialog state, version formatting, app icon renderer, and headless re
 
     assert about_version_label("0.6.0", "1", .En) == "Version 0.6.0 (1)"
     assert about_version_label("0.6.0", "", .En) == "Version 0.6.0"
-    assert about_version_label("", "", .En) == "Version 0.9.0 (beta)"
+    assert about_version_label("", "", .En) == "Version 0.10.0 (beta)"
 
     assert app_icon_rgba(0).is_empty()
     let icon = app_icon_rgba(64)

@@ -1,7 +1,7 @@
 /// LAN HTTP relay turning raw MPEG-TS live streams into HLS segments and proxying HLS with custom headers.
 Package {
     name: "bloodtv.relay"
-    version: "0.9.0"
+    version: "0.10.0"
     caps: [.Clock, .Net, .Random, .Scheduler]
     test_caps: [.Clock, .Net, .Random, .Scheduler]
     deps: [
