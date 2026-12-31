@@ -41,6 +41,9 @@ fun Context.words(@StringRes id: Int, vararg args: Any): String {
 @Composable
 fun words(@StringRes id: Int, vararg args: Any): String = LocalContext.current.words(id, *args)
 
+@Composable
+fun words(text: UiText): String = text.say(LocalContext.current)
+
 /** A group name as shown: the ones Blood core makes up are translated, the provider's are not. */
 @Composable
 fun groupLabel(group: String): String = when {

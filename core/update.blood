@@ -2,14 +2,16 @@
 namespace bloodtv.core
 
 pub const MAC_ASSET_SUFFIX: str = "-macos-arm64.zip"
+/// Leaves out `-dev.apk` builds, which don't have the release key.
+pub const ANDROID_ASSET_SUFFIX: str = "-android-tv-arm64.apk"
 
-/// A published release. `zip_url` is empty when the release has no macOS build attached.
-@derive(Eq, Show)
+/// A published release. `download_url` is empty when it has no build for the system that asked.
+@derive(Eq, Show, std.Json)
 pub struct UpdateInfo {
     pub version: str
     pub page_url: str = ""
-    pub zip_url: str = ""
-    /// Lowercase hex SHA-256 of the zip, or empty when GitHub reported none.
+    pub download_url: str = ""
+    /// Lowercase hex SHA-256 of the download, or empty when GitHub reported none.
     pub sha256: str = ""
 }
 
@@ -37,8 +39,8 @@ pub fn is_newer_version(candidate: str, current: str) -> bool {
     a3 > b3
 }
 
-/// Parses GitHub's `/releases/latest` response.
-pub fn parse_release_json(raw: str) -> Option<UpdateInfo> {
+/// Parses GitHub's `/releases/latest` response, for the file whose name ends in `suffix`.
+pub fn parse_release_json(raw: str, suffix: str) -> Option<UpdateInfo> {
     let .Ok(val) = (try std.json.decode<std.json.Value>(raw)) else { return .None }
     let tag = json_field_str(val, "tag_name")
     if parse_version(tag) is .None { return .None }
@@ -50,8 +52,8 @@ pub fn parse_release_json(raw: str) -> Option<UpdateInfo> {
         if assets is .List { items } {
             for i in 0..items.len() {
                 let item = items[i]
-                if json_field_str(item, "name").ends_with(MAC_ASSET_SUFFIX) {
-                    info.zip_url = json_field_str(item, "browser_download_url")
+                if json_field_str(item, "name").ends_with(suffix) {
+                    info.download_url = json_field_str(item, "browser_download_url")
                     let digest = json_field_str(item, "digest")
                     if digest.starts_with("sha256:") {
                         info.sha256 = digest[7..digest.len()].clone()

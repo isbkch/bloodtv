@@ -63,7 +63,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 - **Real-world M3U / M3U8 support:** Handles `#EXTINF` attributes (`tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, including commas inside quoted values), `#EXTGRP`, `#EXTVLCOPT:http-user-agent` / `http-referrer`, and Kodi-style `url|User-Agent=...&Referer=...` pipe options — from both local files (native `NSOpenPanel`) and remote URLs.
 - **Groups in the side menu:** On the desktop apps, Live TV, Movies and Series open in place to show every group your provider sends.
 - **Instant fuzzy search & keyboard control:** Built-in fuzzy ranking (`pkg/fuzzy`), group filters, persistent favorites and recents, and full keyboard navigation.
-- **Private by default:** Ephemeral `NSURLSession` (no cookies, no disk cache) and zero telemetry. The relay listens on the Mac’s network interfaces, but serves other devices only during AirPlay with a token specific to the current channel. Use a trusted LAN: relayed media travels over HTTP, even though the proxy hides provider URLs. The macOS app asks GitHub for the latest release at launch; turn that off in the update dialog (`Cmd+U`).
+- **Private by default:** Ephemeral `NSURLSession` (no cookies, no disk cache) and zero telemetry. The relay listens on the Mac’s network interfaces, but serves other devices only during AirPlay with a token specific to the current channel. Use a trusted LAN: relayed media travels over HTTP, even though the proxy hides provider URLs. The macOS and Android TV apps ask GitHub for the latest release at launch; turn that off in the update dialog (`Cmd+U`, or **Check for Updates** in the side menu on a TV).
 
 ---
 
@@ -160,6 +160,8 @@ Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android
 ```sh
 adb install -r BloodTV-0.9.0-android-tv-arm64.apk
 ```
+
+Versions after v0.9.0 update themselves: choose **Update to …** in the side menu when it appears, or **Check for Updates** to look now. BloodTV checks the download, then Android asks you to confirm, and the first time also to allow installs from BloodTV. v0.9.0 and older can't do this, so sideload the new version over them once.
 
 To add a playlist from a USB drive or the device's storage, choose the file under **+ Source**, or open it in a file manager app and pick BloodTV. Many TVs only offer the second way. BloodTV keeps its own copy, so the drive can be removed.
 
@@ -330,7 +332,7 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 - [x] **Dedicated Android release keystore** for seamless in-place APK upgrades
 - [x] **GitHub Actions CI/CD** running `blood check`, `blood test`, `./scripts/coverage` (≥90% gate), and `./scripts/build_android` on every PR and tag
 - [x] **In-app updates on macOS** via GitHub Releases
-- [ ] **In-app updates on Android TV**
+- [x] **In-app updates on Android TV** via GitHub Releases
 
 ### How to Collaborate
 

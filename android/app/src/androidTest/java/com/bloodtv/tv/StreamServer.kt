@@ -11,8 +11,8 @@ import kotlin.concurrent.thread
 
 /**
  * A provider on this device. `/drop…` sends three seconds and hangs up, `/live…` goes on until the player leaves,
- * `/film…` has a length and serves ranges, `/busy…` answers 503, a path in [pages] gives its text, and
- * anything else is a web page.
+ * `/film…` has a length and serves ranges, `/busy…` answers 503, a path in [pages] gives its text, one in
+ * [files] its bytes, and anything else is a web page.
  */
 class StreamServer : Closeable {
     private val long = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.ts").use { it.readBytes() }
@@ -26,6 +26,9 @@ class StreamServer : Closeable {
 
     /** Playlists and guides by path. One that waits keeps the app loading. */
     val pages = ConcurrentHashMap<String, () -> String>()
+
+    /** A file whose length is announced as the second value, so a shorter one is a broken download. */
+    val files = ConcurrentHashMap<String, Pair<ByteArray, Int>>()
 
     init {
         thread(isDaemon = true) {
@@ -59,6 +62,11 @@ class StreamServer : Closeable {
             when {
                 path == expired -> { head("200 OK", "Content-Type: text/html"); out.write("<html>Expired</html>".toByteArray()) }
                 pages.containsKey(path) -> { val text = pages.getValue(path)(); head("200 OK"); out.write(text.toByteArray()) }
+                files.containsKey(path) -> {
+                    val (bytes, length) = files.getValue(path)
+                    head("200 OK", "Content-Length: $length")
+                    out.write(bytes)
+                }
                 path.startsWith("/busy") -> head("503 Service Unavailable", "Content-Length: 0")
                 path.startsWith("/drop") -> { head("200 OK", "Content-Type: video/mp2t"); out.write(clip) }
                 path.startsWith("/film") -> {

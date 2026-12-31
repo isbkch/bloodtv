@@ -601,7 +601,7 @@ test "update dialog, background checks, install, and relaunch transitions" {
     a.set_update_stage(.Failed(.GitHubUnreachable))
     assert a.update_stage is .Failed(_)
     a.hear(.CheckUpdate)
-    let info = bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://gh/a.zip" }
+    let info = bloodtv.core.UpdateInfo { version: "0.6.1", download_url: "https://gh/a.zip" }
     a.set_update_stage(.Available(info.clone()))
 
     // Relaunch does nothing until the update is installed.

@@ -85,7 +85,7 @@ pub fn check_for_update(api_url: str, current: str, keep_going: () -> bool) -> U
         .Err(_) => return .Failed(.GitHubUnreachable)
     }
     let .Ok(text) = (try std.text.from_utf8_slice(body.view_of())) else { return .Failed(.GitHubOddReply) }
-    let .Some(info) = bloodtv.core.parse_release_json(text) else { return .Failed(.GitHubOddReply) }
+    let .Some(info) = bloodtv.core.parse_release_json(text, bloodtv.core.MAC_ASSET_SUFFIX) else { return .Failed(.GitHubOddReply) }
     if !bloodtv.core.is_newer_version(info.version, current) { return .UpToDate }
     .Available(info)
 }
@@ -147,9 +147,9 @@ pub fn install_update(app: RunningApp, info: bloodtv.core.UpdateInfo, zip: [u8],
 }
 
 priv fn download_and_install(app: RunningApp, info: bloodtv.core.UpdateInfo, keep_going: () -> bool) -> UpdateStage needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    if !info.zip_url.starts_with(ASSET_URL_PREFIX) { return .Failed(.NoMacDownload) }
+    if !info.download_url.starts_with(ASSET_URL_PREFIX) { return .Failed(.NoMacDownload) }
     let opts = bloodtv.sources.RequestOpts { user_agent: "BloodTV", max_bytes: 134_217_728, timeout_secs: 300.0 }
-    match (try bloodtv.sources.fetch_url(info.zip_url, opts, keep_going)) {
+    match (try bloodtv.sources.fetch_url(info.download_url, opts, keep_going)) {
         .Ok(reply) => install_update(app, info, reply.body.view_of(), release_policy())
         .Err(_) => .Failed(.DownloadUnfinished)
     }

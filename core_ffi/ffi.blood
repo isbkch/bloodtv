@@ -212,6 +212,20 @@ pub fn open_sync_reply_str(sealed: [u8], req_json: str) -> str {
     }
 }
 
+/// The latest release as Android sees it, and whether it is newer than the installed version.
+@derive(Eq, Show, std.Json)
+pub struct ReleaseCheck {
+    pub newer: bool = false
+    pub release: bloodtv.core.UpdateInfo
+}
+
+/// Reads GitHub's latest release for the Android APK, or returns "" when it isn't one.
+pub fn android_release_json_str(raw: str, current: str) -> str {
+    let .Some(release) = bloodtv.core.parse_release_json(raw, bloodtv.core.ANDROID_ASSET_SUFFIX) else { return "" }
+    let newer = bloodtv.core.is_newer_version(release.version, current)
+    std.json.encode(ReleaseCheck { newer, release })
+}
+
 priv fn bytes_to_str(raw: [u8]) -> str {
     match (try std.bytes.to_str(raw)) {
         .Ok(s) => s.clone()
@@ -335,4 +349,11 @@ pub fn bloodtv_sync_request_path(req_json: [u8], mut out_len: u64) -> std.ffi.Mu
 pub fn bloodtv_open_sync_reply_json(sealed: [u8], req_json: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
     let text = bytes_to_str(req_json)
     provide { CMem } { provide { std.Unsafe } { alloc_c_string(open_sync_reply_str(sealed, text), mut out_len) } }
+}
+
+@export("bloodtv_android_release_json")
+pub fn bloodtv_android_release_json(raw: [u8], current: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    let text = bytes_to_str(raw)
+    let version = bytes_to_str(current)
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(android_release_json_str(text, version), mut out_len) } }
 }

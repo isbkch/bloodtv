@@ -116,4 +116,34 @@
     <string name="error_file">dosya okunamadı</string>
     <string name="error_file_size">dosya bir liste için çok büyük</string>
     <string name="error_no_channels">bu dosyada kanal yok</string>
+
+    <!-- Updates -->
+    <string name="check_for_updates">Güncellemeleri Denetle</string>
+    <string name="update_to">%1$s sürümüne güncelle</string>
+    <string name="checking_for_updates">Güncellemeler Denetleniyor...</string>
+    <string name="you_have_version">Kullandığınız sürüm: BloodTV %1$s.</string>
+    <string name="up_to_date">BloodTV Güncel</string>
+    <string name="is_latest">BloodTV %1$s en son sürüm.</string>
+    <string name="update_available">BloodTV %1$s Hazır</string>
+    <string name="update_keeps_data">Kullandığınız sürüm: %1$s. Oynatma listeleriniz ve favorileriniz olduğu gibi kalır.</string>
+    <string name="update_must_allow">Android önce BloodTV\'nin uygulama yüklemesine izin vermenizi isteyecek.</string>
+    <string name="update_cannot_allow">Bu cihazda BloodTV\'nin uygulama yüklemesine izin verecek bir ekran yok. Yeni sürümü GitHub\'dan yükleyin.</string>
+    <string name="downloading_update">BloodTV %1$s İndiriliyor...</string>
+    <string name="downloading_help">Bunu kapatıp izlemeye devam edebilirsiniz. Güncellemeyi sonra yüklemek için yan menüden seçin.</string>
+    <string name="update_failed">Güncellenemedi</string>
+    <string name="whats_new">Yenilikler</string>
+    <string name="not_now">Şimdi Değil</string>
+    <string name="install_update">Güncellemeyi Yükle</string>
+    <string name="check_again">Yeniden Denetle</string>
+    <string name="close">Kapat</string>
+    <string name="auto_check_on">Açılışta denetle: Açık</string>
+    <string name="auto_check_off">Açılışta denetle: Kapalı</string>
+    <string name="github_limited">GitHub bu ağdan gelen istekleri sınırlıyor. Bir saat sonra yeniden deneyin.</string>
+    <string name="github_unreachable">GitHub\'a ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.</string>
+    <string name="github_odd_reply">GitHub beklenmeyen bir yanıt gönderdi.</string>
+    <string name="no_apk_yet">Bu sürümün Android TV için indirmesi henüz yok.</string>
+    <string name="download_unfinished">İndirme tamamlanmadı. Bağlantınızı ve boş alanı denetleyip yeniden deneyin.</string>
+    <string name="download_damaged">İndirilen dosya bozuk. Hiçbir şey değiştirilmedi. Yeniden deneyin.</string>
+    <string name="wrong_version">İndirilen dosya beklenen sürüm değil. Hiçbir şey değiştirilmedi.</string>
+    <string name="no_installer">Android\'in yükleyicisi açılamadı.</string>
 </resources>

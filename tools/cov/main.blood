@@ -787,7 +787,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = bloodtv.display_lines("قناة الأخبار العالمية", 12.0, { w => w.len().to_f32() })
 
     // Exercise update states, dialog text, and install refusals (the swap itself is covered by `blood test`)
-    let upd = bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://gh/a.zip" }
+    let upd = bloodtv.core.UpdateInfo { version: "0.6.1", download_url: "https://gh/a.zip" }
     a.app_version = "0.5.0"
     for stage in [bloodtv.UpdateStage.Idle, .Checking, .UpToDate, .Available(upd.clone()), .Installing(upd.clone()), .Ready("0.6.1"), .Failed(.GitHubUnreachable)] {
         a.set_update_stage(stage.clone())
@@ -803,7 +803,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let bad = bloodtv.core.UpdateInfo { version: "0.6.1", sha256: "00" }
     let _ = bloodtv.install_update(bloodtv.RunningApp {}, bad, [], bloodtv.release_policy())
     let _ = bloodtv.core.is_newer_version("0.6.1", "0.5.0")
-    let _ = bloodtv.core.parse_release_json("{\"tag_name\":\"v0.6.1\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.1-macos-arm64.zip\",\"digest\":\"sha256:ab\"}]}")
+    let _ = bloodtv.core.parse_release_json("{\"tag_name\":\"v0.6.1\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.1-macos-arm64.zip\",\"digest\":\"sha256:ab\"}]}", bloodtv.core.MAC_ASSET_SUFFIX)
 
     // Exercise every headless UI view, taking the languages in turn
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
@@ -931,6 +931,8 @@ priv fn run_core_ffi_suite() {
     let _ = bloodtv.core_ffi.parse_xtream_series_info_json_str("bad")
     let _ = bloodtv.core_ffi.parse_backup_json_str("{\"version\":1}")
     let _ = bloodtv.core_ffi.parse_backup_json_str("bad")
+    let _ = bloodtv.core_ffi.android_release_json_str("{\"tag_name\":\"v0.9.2\",\"assets\":[]}", "0.9.1")
+    let _ = bloodtv.core_ffi.android_release_json_str("bad", "0.9.1")
     let _ = bloodtv.core_ffi.sync_address_json_str("192.168.1.42:5000/A7K9M2")
     let mac = Vec.filled<u8>(32, 0x11)
     let sync_req = std.json.encode(bloodtv.core_ffi.SyncRequest {

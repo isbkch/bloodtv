@@ -163,6 +163,13 @@ test "core_ffi parses M3U, Xtream, XMLTV, fuzzy filter, and sample channels over
     let p12 = bloodtv_sync_request_path(std.bytes.of_str(sync_req), mut len)
     assert(!p12.is_null() && len == path.len())
     bloodtv_free(.Some(p12))
+    let release = "{\"tag_name\":\"v0.9.2\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.9.2-android-tv-arm64.apk\",\"browser_download_url\":\"https://gh/a.apk\",\"digest\":\"sha256:ab\"}]}"
+    assert(android_release_json_str(release, "0.9.1") == "{\"newer\":true,\"release\":{\"version\":\"0.9.2\",\"page_url\":\"https://gh/r\",\"download_url\":\"https://gh/a.apk\",\"sha256\":\"ab\"}}")
+    assert(android_release_json_str(release, "0.9.2").starts_with("{\"newer\":false,"))
+    assert(android_release_json_str("<html>", "0.9.1") == "")
+    let p14 = bloodtv_android_release_json(std.bytes.of_str(release), std.bytes.of_str("0.9.1"), mut len)
+    assert(!p14.is_null() && len == android_release_json_str(release, "0.9.1").len())
+    bloodtv_free(.Some(p14))
     let p13 = bloodtv_open_sync_reply_json([], std.bytes.of_str(sync_req), mut len)
     assert(!p13.is_null() && len == 0)
     bloodtv_free(.Some(p13))
