@@ -64,7 +64,7 @@ fun channelPlayer(context: Context, channel: Channel): ExoPlayer {
     if (channel.referrer.isNotBlank()) headers["Referer"] = channel.referrer
     val http = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
-        .setUserAgent(channel.userAgent.ifBlank { "BloodTV/0.8.3 (Android TV)" })
+        .setUserAgent(channel.userAgent.ifBlank { "BloodTV/0.9.0 (Android TV)" })
         .setDefaultRequestProperties(headers)
     val sources = DefaultMediaSourceFactory(http)
     if (!channel.isVod && Util.inferContentType(Uri.parse(channel.url)) != C.CONTENT_TYPE_HLS) {

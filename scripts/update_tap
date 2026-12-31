@@ -1,5 +1,5 @@
 #!/bin/sh
-# Points the Homebrew cask at a published release: ./scripts/update_tap 0.8.3
+# Points the Homebrew cask at a published release: ./scripts/update_tap 0.9.0
 # Run it after the GitHub release is live; the checksum comes from its SHA256SUMS.txt.
 #
 # Environment:

@@ -67,7 +67,7 @@ pub struct EpgResponse {
 
 // Pure Blood helpers (directly unit-tested and covered by LLVM PGO).
 
-pub fn version_str() -> str { "0.8.3" }
+pub fn version_str() -> str { "0.9.0" }
 
 pub fn sample_channels_json() -> str {
     let channels = bloodtv.core.sample_channels()
