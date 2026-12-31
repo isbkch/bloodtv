@@ -270,6 +270,10 @@ priv fn send_rel(ch: std.sync.Channel<bloodtv.relay.Relay>, move r: bloodtv.rela
 priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let _ = bloodtv.relay.ipv4_of_sockaddr([16u8, 2u8, 0u8, 80u8, 10u8, 0u8, 0u8, 1u8], 16)
     let _ = bloodtv.relay.ipv4_of_sockaddr([16u8, 30u8, 0u8, 80u8, 10u8, 0u8, 0u8, 1u8], 16)
+    for value in ["bytes=0-1", "bytes=5-", "bytes=-3", "bytes=3-1", "bytes=x-1", ""] {
+        if bloodtv.relay.parse_range(value) is .Some(range) { let _ = range.within(4) }
+    }
+    assert bloodtv.relay.content_range_total("bytes 0-1/10") == .Some(10)
     let _ = bloodtv.relay.resolve_url("https://a/b/c.m3u8?x=1", "d.ts")
     let _ = bloodtv.relay.resolve_url("https://a/b/c.m3u8", "/root.ts")
     let _ = bloodtv.relay.resolve_url("http://a/c.m3u8", "//cdn/x.ts")
@@ -353,6 +357,10 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
                                 let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${b.len()}\r\nConnection: close\r\n\r\n${b}"))
                             } else if txt.contains("/chunk.ts") {
                                 let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA"))
+                            } else if txt.contains("bytes=0-524287") {
+                                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes 0-3/8\r\nContent-Length: 4\r\nConnection: close\r\n\r\nFILM"))
+                            } else if txt.contains("bytes=4-7") {
+                                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes 4-7/8\r\nContent-Length: 4\r\nConnection: close\r\n\r\nFILM"))
                             } else if txt.contains("/fail.ts") {
                                 let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 500 Err\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
                             } else {
@@ -388,6 +396,9 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
             let _ = http_raw(relay.port, "GET", "${hp}?u=bad")
             let _ = http_raw(relay.port, "POST", hp)
             let _ = http_raw(relay.port, "GET", "/bad/x")
+
+            let (fu, _) = relay.prepare(bloodtv.core.Channel { name: "F", url: "http://127.0.0.1:${up_port}/film.mp4", user_agent: "UA" })
+            assert http_raw(relay.port, "GET", fu[((try fu.find("/s/")).ok() ?? 0)..].clone()).ends_with("FILMFILM")
 
             let (tu, _) = relay.prepare(bloodtv.core.Channel { name: "T", url: "http://127.0.0.1:${up_port}/stream.ts" })
             let tp = tu[((try tu.find("/s/")).ok() ?? 0)..].clone()

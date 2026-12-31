@@ -63,6 +63,34 @@ test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooL
     }
 }
 
+test "fetch_url asks for part of a file and says which part came" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let raw_fd = listener.borrow().raw_fd()
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                let sent = ""
+                if (try std.sys.Net.accept(fd)) is .Ok(client) {
+                    let req = std.bytes.Bytes.with_capacity(512)
+                    let _ = try std.sys.Net.recv_upto(client, mut req, 2048)
+                    sent = req.to_str() ?? ""
+                    let _ = try std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes 2-5/10\r\nContent-Length: 4\r\nConnection: close\r\n\r\n2345"))
+                    std.sys.Net.close_quiet(move client)
+                }
+                let _ = std.os.into_raw(move fd)
+                sent
+            }
+            let res = try fetch_url("http://127.0.0.1:${port}/film.mp4", RequestOpts { range: "2-5", timeout_secs: 5.0 }, { => true })
+            let sent = std.tasks.Task.join_ok(move srv)
+            assert sent.contains("Range: bytes=2-5\r\n") && !sent.contains("gzip")
+            assert res is .Ok(rep) && rep.status == 206 && rep.content_range == "bytes 2-5/10" && rep.body.len() == 4
+        }
+    }
+}
+
 test "stream_url streams live bytes, handles early stop, HTTP errors, and BadUrl" {
     provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
         let bad = try stream_url("not-a-url", "", "", { => true }, { _ => true })

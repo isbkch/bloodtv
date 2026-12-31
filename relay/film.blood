@@ -1,0 +1,148 @@
+/// Films whose provider wants a User-Agent or Referer, which AVPlayer can't send. The relay fetches the
+/// parts the player asks for, one slice at a time: no film is held whole, and a paused player keeps no
+/// connection to the provider open.
+namespace bloodtv.relay
+
+/// The first slice is small so that playback and seeking start quickly.
+priv const FIRST_SLICE: u64 = 524_288
+priv const MAX_SLICE: u64 = 4_194_304
+/// How long a player may stop reading before its connection is given up; it asks again when it resumes.
+priv const IDLE_CLIENT_MS: u64 = 60_000
+
+/// One `Range: bytes=` request: `first-last`, `first-`, or (`first` missing) the final `last` bytes.
+@derive(Eq, Show)
+pub struct ByteRange {
+    pub first: Option<u64> = .None
+    pub last: Option<u64> = .None
+}
+
+/// Reads a Range header's value. A malformed or multi-part one is `.None`: servers answer it with the whole file.
+pub fn parse_range(value: str) -> Option<ByteRange> {
+    let low = bloodtv.core.ascii_lower(value.trim())
+    let spec = (try low.strip_prefix("bytes=")).ok()?
+    let parts = spec.split("-")
+    if parts.len() != 2 { return .None }
+    let first: Option<u64> = try std.num.parse_u64(parts[0].trim())
+    let last: Option<u64> = try std.num.parse_u64(parts[1].trim())
+    if (first is .None && !parts[0].trim().is_empty()) || (last is .None && !parts[1].trim().is_empty()) { return .None }
+    match (first, last) {
+        (.None, .None) => .None
+        (.Some(a), .Some(b)) if b < a => .None
+        _ => .Some(ByteRange { first, last })
+    }
+}
+
+/// The first and last byte `r` covers in a file of `total` bytes, or `.None` if it has none of them.
+pub fn ByteRange.within(r: ByteRange, total: u64) -> Option<(u64, u64)> {
+    let (from, to) = match (r.first, r.last) {
+        (.Some(a), .Some(b)) => (a, b)
+        (.Some(a), .None) => (a, total)
+        (.None, .Some(n)) => if n == 0 { return .None } else { (total - std.num.min(n, total), total) }
+        (.None, .None) => (0u64, total)
+    }
+    if from >= total { return .None }
+    .Some((from, std.num.min(to, total - 1)))
+}
+
+/// The file size in `bytes 0-499/1234`, if the server knows it.
+pub fn content_range_total(value: str) -> Option<u64> {
+    let slash = (try value.rfind("/")).ok()?
+    try std.num.parse_u64(value[(slash + 1)..].trim())
+}
+
+/// `mp4`, `m4v` or `mov`, the names `stream_kind` calls a film.
+priv fn film_ext(url: str) -> str {
+    let path = split_query(split_at(url, "#").0).0
+    bloodtv.core.ascii_lower(path[(path.len() - 3)..].clone())
+}
+
+/// Whether the player has closed its connection. `client` must be non-blocking.
+priv fn hung_up(client: std.os.Fd) -> bool needs { std.sys.Net } {
+    let more = std.bytes.Bytes.new()
+    match (try std.sys.Net.recv_upto(client, mut more, 64)) {
+        .Ok(n) => n == 0
+        .Err(why) => !(why.kind is .WouldBlock)
+    }
+}
+
+/// Sends all of `data` at the player's pace, while `going`. `client` must be non-blocking.
+priv fn send_paced(client: std.os.Fd, data: [u8], going: () -> bool) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let at: u64 = 0
+    let idle_ms: u64 = 0
+    while at < data.len() {
+        match (try std.sys.Net.send_vectored2(client, data[at..], [])) {
+            .Ok(n) => { at += n; idle_ms = 0 }
+            .Err(why) => {
+                if !(why.kind is .WouldBlock) || idle_ms >= IDLE_CLIENT_MS || !going() { return false }
+                std.time.sleep(std.time.millis(10))
+                idle_ms += 10
+            }
+        }
+    }
+    true
+}
+
+priv struct Film { url: str, user_agent: str, referrer: str }
+
+/// Whether this channel is still on and its player still listening.
+priv fn wants_film(r: Relay, client: std.os.Fd, gen: u64) -> bool needs { std.sys.Net } {
+    !r.is_stopping() && r.current_gen() == gen && !hung_up(client)
+}
+
+priv fn film_part(r: Relay, client: std.os.Fd, gen: u64, film: Film, first: u64, last: u64) -> bloodtv.sources.FetchReply needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } fails { bloodtv.sources.NetError } {
+    let opts = bloodtv.sources.RequestOpts { user_agent: film.user_agent.clone(), referrer: film.referrer.clone(), max_bytes: 33_554_432, timeout_secs: 60.0, range: "${first}-${last}" }
+    bloodtv.sources.fetch_url(film.url, opts, { => wants_film(r, client, gen) })?
+}
+
+priv fn answer_film(r: Relay, client: std.os.Fd, gen: u64, range: Option<ByteRange>, head_only: bool) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+    let playing: Option<Film> = r.state.with_mutex { st =>
+        if st.gen != gen || !st.is_film { .None } else { .Some(Film { url: st.url.clone(), user_agent: st.user_agent.clone(), referrer: st.referrer.clone() }) }
+    }
+    let .Some(film) = playing else {
+        send_http(client, 404, "text/plain", [], head_only)
+        return
+    }
+    if (try std.sys.Net.set_nonblocking(client, true)).is_err() { return }
+    let wanted = range ?? ByteRange { first: .Some(0) }
+    // The last bytes can only be named once the size is known, so ask for one byte first.
+    let from = wanted.first ?? 0
+    let slice = if head_only || wanted.first is .None { 1 } else { FIRST_SLICE }
+    let slice_end = from.saturating_add(slice - 1)
+    if wanted.first is .Some(_) && wanted.last is .Some(last) { slice_end = std.num.min(slice_end, last) }
+    let reply = match (try film_part(r, client, gen, film, from, slice_end)) {
+        .Ok(got) => got
+        .Err(why) => {
+            send_http(client, if why == .HttpStatus(416) { 416 } else { 502 }, "text/plain", [], head_only)
+            return
+        }
+    }
+    let mime = if bloodtv.core.ascii_lower(reply.content_type).starts_with("video/") { reply.content_type.clone() } else if film_ext(film.url) == "mov" { "video/quicktime" } else { "video/mp4" }
+    // A provider that ignores Range sent the whole film, which was short enough to keep.
+    let whole = reply.status != 206
+    let total = if whole { reply.body.len() } else { content_range_total(reply.content_range) ?? 0 }
+    let .Some((start, end)) = wanted.within(total) else {
+        send_http(client, if total == 0 { 502 } else { 416 }, "text/plain", [], head_only)
+        return
+    }
+    let head = if range is .Some(_) { http_head(206, mime, end - start + 1, "Accept-Ranges: bytes\r\nContent-Range: bytes ${start}-${end}/${total}\r\n") } else { http_head(200, mime, total, "Accept-Ranges: bytes\r\n") }
+    if !send_paced(client, head.view_of(), { => wants_film(r, client, gen) }) || head_only { return }
+    if whole {
+        let _ = send_paced(client, reply.body[start..(end + 1)], { => wants_film(r, client, gen) })
+        return
+    }
+
+    let at = start
+    if wanted.first is .Some(_) {
+        if reply.body.len() > end - start + 1 || !send_paced(client, reply.body.view_of(), { => wants_film(r, client, gen) }) { return }
+        at += reply.body.len()
+    }
+    let size = FIRST_SLICE
+    while at <= end {
+        size = std.num.min(size * 2, MAX_SLICE)
+        let last = std.num.min(at + size - 1, end)
+        let .Ok(next) = try film_part(r, client, gen, film, at, last) else { return }
+        if next.status != 206 || next.body.is_empty() || next.body.len() > last - at + 1 { return }
+        if !send_paced(client, next.body.view_of(), { => wants_film(r, client, gen) }) { return }
+        at += next.body.len()
+    }
+}
