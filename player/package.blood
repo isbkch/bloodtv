@@ -1,7 +1,7 @@
 /// Video playback: AVFoundation on macOS, Media Foundation on Windows, one long-lived mpv over JSON IPC on Linux.
 Package {
     name: "bloodtv.player"
-    version: "0.8.2"
+    version: "0.8.3"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [

@@ -1,7 +1,7 @@
 /// Desktop helpers. macOS: AVPlayerLayer video plane, NSOpenPanel, fullscreen, and media keys. Linux and Windows: file dialogs, languages and links.
 Package {
     name: "bloodtv.window"
-    version: "0.8.2"
+    version: "0.8.3"
     caps: [.Env, .Fs, .Process]
     deps: [
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }

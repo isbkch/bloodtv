@@ -878,7 +878,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
 
 
 priv fn run_core_ffi_suite() {
-    assert bloodtv.core_ffi.version_str() == "0.8.2"
+    assert bloodtv.core_ffi.version_str() == "0.8.3"
     let _ = bloodtv.core_ffi.sample_channels_json()
     let m3u = "#EXTM3U url-tvg=\"https://epg.example/guide.xml\"\n#EXTINF:-1 tvg-id=\"ch1\" group-title=\"News\",Channel 1\nhttp://tv.example/1.ts\n"
     let _ = bloodtv.core_ffi.parse_m3u_json_str(m3u)

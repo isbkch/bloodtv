@@ -924,7 +924,7 @@ private fun PlayerScreen(
         if (channel.referrer.isNotBlank()) headers["Referer"] = channel.referrer
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setUserAgent(channel.userAgent.ifBlank { "BloodTV/0.8.2 (Android TV)" })
+            .setUserAgent(channel.userAgent.ifBlank { "BloodTV/0.8.3 (Android TV)" })
             .setDefaultRequestProperties(headers)
         val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
 

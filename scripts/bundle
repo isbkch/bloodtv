@@ -4,7 +4,7 @@
 #   --dmg                      Also package build/BloodTV-<version>-macos-arm64.dmg and .zip with SHA256SUMS.txt
 #   --sign ID                  Sign with a Developer ID certificate instead of ad-hoc (`-`)
 #   --notary-profile PROFILE   Notarize & staple via `xcrun notarytool` keychain profile (requires --sign)
-#   --version VER              Override CFBundleShortVersionString (default: 0.8.2)
+#   --version VER              Override CFBundleShortVersionString (default: 0.8.3)
 #
 # Environment (overridden by flags):
 #   BLOODTV_CODESIGN_IDENTITY  "Developer ID Application: ..." identity (default: "-")
@@ -15,7 +15,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build"
 app="$out/BloodTV.app"
 bin="$app/Contents/MacOS/bloodtv"
-version="0.8.2"
+version="0.8.3"
 make_dmg=0
 sign="${BLOODTV_CODESIGN_IDENTITY:--}"
 notary_profile="${BLOODTV_NOTARY_PROFILE:-}"

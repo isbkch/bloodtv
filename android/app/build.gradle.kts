@@ -14,8 +14,8 @@ android {
         applicationId = "com.bloodtv.tv"
         minSdk = 28
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.8.2"
+        versionCode = 14
+        versionName = "0.8.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

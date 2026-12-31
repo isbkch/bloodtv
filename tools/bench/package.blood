@@ -1,7 +1,7 @@
 /// Speed benchmark for the work BloodTV users wait on. See `tools/bench/main.blood`.
 Package {
     name: "bloodtv.bench"
-    version: "0.8.2"
+    version: "0.8.3"
     entry: "bloodtv.bench.main"
     deps: [
         Dep { name: "bloodtv", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
