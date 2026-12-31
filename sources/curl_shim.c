@@ -76,12 +76,13 @@ static char *dup_header(const uint8_t *s, uint64_t n) {
     return out;
 }
 
-// Starts a GET. connect_ms/total_ms of 0 leave curl's default (no total limit). A transfer that
+// Starts a GET, of the bytes in `range` ("0-499") if it isn't empty. connect_ms/total_ms of 0 leave curl's default (no total limit). A transfer that
 // moves less than 1 byte/s for stall_s seconds fails as a timeout (0 disables). Returns 0 on failure.
 uint64_t bloodtv_curl_open(
     const uint8_t *url, uint64_t url_len,
     const uint8_t *ua, uint64_t ua_len,
     const uint8_t *referrer, uint64_t referrer_len,
+    const uint8_t *range, uint64_t range_len,
     uint64_t connect_ms, uint64_t total_ms, uint64_t stall_s, uint64_t max_bytes
 ) {
     pthread_once(&init_once, init_curl);
@@ -112,7 +113,12 @@ uint64_t bloodtv_curl_open(
     curl_easy_setopt(t->easy, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(t->easy, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(t->easy, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(t->easy, CURLOPT_ACCEPT_ENCODING, "");
+    // Offsets count the file's own bytes, not a compressed copy's.
+    if (!range_len) curl_easy_setopt(t->easy, CURLOPT_ACCEPT_ENCODING, "");
+    if (range_len) {
+        char *v = dup_header(range, range_len);
+        if (v) { curl_easy_setopt(t->easy, CURLOPT_RANGE, v); free(v); }
+    }
     // libcurl before 7.85 doesn't know these; refuse rather than follow a redirect to any protocol.
     if (curl_easy_setopt(t->easy, CURLOPT_PROTOCOLS_STR, "http,https") != CURLE_OK ||
         curl_easy_setopt(t->easy, CURLOPT_REDIR_PROTOCOLS_STR, "http,https") != CURLE_OK) {
@@ -194,13 +200,18 @@ uint64_t bloodtv_curl_take(uint64_t h, uint8_t *dst, uint64_t cap) {
     return n;
 }
 
-// Copies CURLINFO_EFFECTIVE_URL (which = 0) or CURLINFO_CONTENT_TYPE (which = 1) into dst;
+// Copies CURLINFO_EFFECTIVE_URL (which = 0), CURLINFO_CONTENT_TYPE (1) or Content-Range (2) into dst;
 // returns its full length (copy is truncated to cap).
 uint64_t bloodtv_curl_info(uint64_t h, uint64_t which, uint8_t *dst, uint64_t cap) {
     BloodtvCurl *t = (BloodtvCurl *)(uintptr_t)h;
     if (!t) return 0;
     char *v = NULL;
-    curl_easy_getinfo(t->easy, which == 0 ? CURLINFO_EFFECTIVE_URL : CURLINFO_CONTENT_TYPE, &v);
+    if (which == 2) {
+        struct curl_header *found = NULL;
+        if (curl_easy_header(t->easy, "Content-Range", 0, CURLH_HEADER, -1, &found) == CURLHE_OK) v = found->value;
+    } else {
+        curl_easy_getinfo(t->easy, which == 0 ? CURLINFO_EFFECTIVE_URL : CURLINFO_CONTENT_TYPE, &v);
+    }
     if (!v) return 0;
     uint64_t n = strlen(v);
     if (dst && cap) memcpy(dst, v, n < cap ? n : cap);

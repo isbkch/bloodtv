@@ -9,7 +9,7 @@ pub shareable extern service Sock {
 
 /// Bound idle reads and writes so a silent LAN client cannot pin a worker or shutdown.
 /// SOL_SOCKET, SO_RCVTIMEO and SO_SNDTIMEO take a 16-byte timeval; their numbers differ per system.
-/// Windows has no such socket options within reach; `read_request_line` waits with `sends_within` there.
+/// Windows has no such socket options within reach; `read_request` waits with `sends_within` there.
 priv fn bound_client_io(fd: std.os.Fd) -> bool needs { Sock } {
     if std.os.target() is .Windows { return true }
     let raw = fd.borrow().raw_fd()

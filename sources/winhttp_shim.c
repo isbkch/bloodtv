@@ -202,7 +202,18 @@ void bloodtv_curl_close(uint64_t h) {
     drop(t);
 }
 
-static int open_request(Transfer *t, const wchar_t *url, const wchar_t *ua, const wchar_t *referrer, uint64_t connect_ms) {
+static int add_header(HINTERNET request, const wchar_t *name, const wchar_t *value) {
+    size_t n = wcslen(name) + wcslen(value) + 1;
+    wchar_t *line = (wchar_t *)malloc(n * sizeof *line);
+    if (!line) return 0;
+    wcscpy_s(line, n, name);
+    wcscat_s(line, n, value);
+    BOOL ok = WinHttpAddRequestHeaders(request, line, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
+    free(line);
+    return ok;
+}
+
+static int open_request(Transfer *t, const wchar_t *url, const wchar_t *ua, const wchar_t *referrer, const wchar_t *range, uint64_t connect_ms) {
     URL_COMPONENTS at = { .dwStructSize = sizeof at };
     at.dwSchemeLength = at.dwHostNameLength = at.dwUrlPathLength = at.dwExtraInfoLength = (DWORD)-1;
     at.dwUserNameLength = at.dwPasswordLength = (DWORD)-1;
@@ -254,28 +265,22 @@ static int open_request(Transfer *t, const wchar_t *url, const wchar_t *ua, cons
     // No limit on receiving here: the pump watches the total time and stalls.
     if (!WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off) ||
         !WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &follow, sizeof follow) ||
-        !WinHttpSetOption(request, WINHTTP_OPTION_DECOMPRESSION, &unpack, sizeof unpack) ||
+        // Offsets count the file's own bytes, not a compressed copy's.
+        (!range[0] && !WinHttpSetOption(request, WINHTTP_OPTION_DECOMPRESSION, &unpack, sizeof unpack)) ||
         !WinHttpSetTimeouts(request, wait, wait, 0, 0)) return 0;
 
-    if (referrer[0]) {
-        size_t n = wcslen(referrer) + 10;
-        wchar_t *line = (wchar_t *)malloc(n * sizeof *line);
-        if (!line) return 0;
-        wcscpy_s(line, n, L"Referer: ");
-        wcscat_s(line, n, referrer);
-        BOOL ok = WinHttpAddRequestHeaders(request, line, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
-        free(line);
-        if (!ok) return 0;
-    }
+    if (referrer[0] && !add_header(request, L"Referer: ", referrer)) return 0;
+    if (range[0] && !add_header(request, L"Range: bytes=", range)) return 0;
     return send_request(t);
 }
 
-// Starts a GET. total_ms of 0 sets no overall limit. A transfer that receives nothing for stall_s
+// Starts a GET, of the bytes in `range` ("0-499") if it isn't empty. total_ms of 0 sets no overall limit. A transfer that receives nothing for stall_s
 // seconds fails as a timeout (0 disables). Returns 0 on failure.
 uint64_t bloodtv_curl_open(
     const uint8_t *url, uint64_t url_len,
     const uint8_t *ua, uint64_t ua_len,
     const uint8_t *referrer, uint64_t referrer_len,
+    const uint8_t *range, uint64_t range_len,
     uint64_t connect_ms, uint64_t total_ms, uint64_t stall_s, uint64_t max_bytes
 ) {
     Transfer *t = (Transfer *)calloc(1, sizeof *t);
@@ -289,10 +294,12 @@ uint64_t bloodtv_curl_open(
     wchar_t *u = widen(url, url_len);
     wchar_t *a = widen(ua, ua_len);
     wchar_t *r = widen(referrer, referrer_len);
-    int ok = t->wake && u && a && r && open_request(t, u, a, r, connect_ms);
+    wchar_t *part = widen(range, range_len);
+    int ok = t->wake && u && a && r && part && open_request(t, u, a, r, part, connect_ms);
     free(u);
     free(a);
     free(r);
+    free(part);
     if (!ok) {
         bloodtv_curl_close((uint64_t)(uintptr_t)t);
         return 0;
@@ -394,20 +401,21 @@ uint64_t bloodtv_curl_take(uint64_t h, uint8_t *dst, uint64_t cap) {
     return n;
 }
 
-// Copies the address after redirects (which = 0) or the content type (which = 1) into dst as UTF-8;
+// Copies the address after redirects (which = 0), the content type (1) or Content-Range (2) into dst as UTF-8;
 // returns its full length (copy is truncated to cap).
 uint64_t bloodtv_curl_info(uint64_t h, uint64_t which, uint8_t *dst, uint64_t cap) {
     Transfer *t = (Transfer *)(uintptr_t)h;
     if (!t || !t->request) return 0;
     DWORD size = 0;
+    DWORD header = which == 2 ? WINHTTP_QUERY_CONTENT_RANGE : WINHTTP_QUERY_CONTENT_TYPE;
     if (which == 0) WinHttpQueryOption(t->request, WINHTTP_OPTION_URL, NULL, &size);
-    else WinHttpQueryHeaders(t->request, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &size, WINHTTP_NO_HEADER_INDEX);
+    else WinHttpQueryHeaders(t->request, header, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &size, WINHTTP_NO_HEADER_INDEX);
     if (size == 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER) return 0;
     wchar_t *wide = (wchar_t *)calloc(1, (size_t)size + sizeof *wide);
     if (!wide) return 0;
     BOOL ok = which == 0
         ? WinHttpQueryOption(t->request, WINHTTP_OPTION_URL, wide, &size)
-        : WinHttpQueryHeaders(t->request, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_HEADER_NAME_BY_INDEX, wide, &size, WINHTTP_NO_HEADER_INDEX);
+        : WinHttpQueryHeaders(t->request, header, WINHTTP_HEADER_NAME_BY_INDEX, wide, &size, WINHTTP_NO_HEADER_INDEX);
     uint64_t n = 0;
     if (ok && wide[0]) {
         int need = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);

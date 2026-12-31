@@ -18,7 +18,7 @@ priv fn open_target(token: str, key: [u8], route: str) -> Option<str> {
     (try plain.to_str()).ok()
 }
 
-priv fn answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, head_only: bool) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+priv fn answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, range: Option<ByteRange>, head_only: bool) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let channel: Option<(str, str, str, str)> = r.state.with_mutex { st =>
         if st.gen != gen || st.is_ts || st.url.is_empty() { .None } else {
             .Some((if query.is_empty() { st.url.clone() } else { "" }, st.user_agent.clone(), st.referrer.clone(), st.host.clone()))
@@ -36,16 +36,23 @@ priv fn answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, head
         send_http(client, 400, "text/plain", [], head_only)
         return
     }
-    let opts = bloodtv.sources.RequestOpts { user_agent: ua, referrer: rf, max_bytes: 33_554_432, timeout_secs: 25.0 }
+    // EXT-X-BYTERANGE keeps many segments in one file, and the player asks for each as a range of it.
+    let part = if query.is_empty() { "" } else { match range { .Some(asked) => asked.text(), .None => "" } }
+    let opts = bloodtv.sources.RequestOpts { user_agent: ua, referrer: rf, max_bytes: 33_554_432, timeout_secs: 25.0, range: part }
     let res = try bloodtv.sources.fetch_url(target_url, opts, { => !r.is_stopping() && r.current_gen() == gen })
-    let .Ok(reply) = res else {
-        send_http(client, 502, "text/plain", [], head_only)
-        return
+    if res is .Ok(got) && got.status == 206 && is_hls_playlist(got) {
+        // Part of a playlist can't be rewritten.
+        opts.range = ""
+        res = try bloodtv.sources.fetch_url(target_url, opts, { => !r.is_stopping() && r.current_gen() == gen })
     }
-    // Variant URLs can be extensionless and served as application/octet-stream.
-    if std.bytes.starts_with(reply.body.view_of(), std.bytes.of_str("#EXTM3U")) ||
-        bloodtv.core.ascii_lower(reply.content_type).contains("mpegurl") ||
-        bloodtv.core.ascii_lower(reply.final_url).contains(".m3u8") {
+    let reply = match move res {
+        .Ok(got) => got
+        .Err(why) => {
+            send_http(client, if why == .HttpStatus(416) { 416 } else { 502 }, "text/plain", [], head_only)
+            return
+        }
+    }
+    if is_hls_playlist(reply) {
         if (try std.text.from_utf8_slice(reply.body.view_of())) is .Ok(text) && rewrite_hls_playlist(text, reply.final_url, route, r.hls_key) is .Some(rewritten) {
             send_http(client, 200, MIME_HLS, std.bytes.of_str(rewritten), head_only)
         } else {
@@ -54,10 +61,36 @@ priv fn answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, head
         return
     }
     let mime = if reply.content_type.is_empty() { MIME_BIN } else { reply.content_type }
-    send_http(client, 200, mime, reply.body.view_of(), head_only)
+    let body = reply.body.view_of()
+    if reply.status == 206 {
+        send_part(client, mime, body, reply.content_range, head_only)
+    } else if range is .Some(asked) {
+        // The provider ignored Range and sent the whole file.
+        if asked.within(body.len()) is .Some((from, to)) {
+            send_part(client, mime, body[from..(to + 1)], "bytes ${from}-${to}/${body.len()}", head_only)
+        } else {
+            send_http(client, 416, "text/plain", [], head_only)
+        }
+    } else {
+        send_http(client, 200, mime, body, head_only)
+    }
+}
+
+/// Variant URLs can be extensionless and served as application/octet-stream.
+priv fn is_hls_playlist(reply: bloodtv.sources.FetchReply) -> bool {
+    std.bytes.starts_with(reply.body.view_of(), std.bytes.of_str("#EXTM3U")) ||
+        bloodtv.core.ascii_lower(reply.content_type).contains("mpegurl") ||
+        bloodtv.core.ascii_lower(reply.final_url).contains(".m3u8")
+}
+
+priv fn send_part(client: std.os.Fd, mime: str, body: [u8], content_range: str, head_only: bool) needs { std.sys.Net } {
+    let _ = try std.sys.Net.send(client, http_head(206, mime, body.len(), "Accept-Ranges: bytes\r\nContent-Range: ${content_range}\r\n").view_of())
+    if !head_only { let _ = try std.sys.Net.send(client, body) }
 }
 
 /// Rewrite variant manifests, keys and segments. Never fall back to an unprotected URL.
+/// Only a `data:` URI stays as it is: it holds its content (usually a key) and names no server. Any other scheme is
+/// sealed, as it may carry a login, and then refused by `fetch_url`.
 priv fn rewrite_hls_playlist(text: str, base_url: str, route: str, key: [u8]) -> Option<str> needs { std.sys.Random } {
     let out = std.bytes.Bytes.with_capacity(text.len() * 2)
     for raw_line in text.lines() {
@@ -73,8 +106,11 @@ priv fn rewrite_hls_playlist(text: str, base_url: str, route: str, key: [u8]) ->
             start = idx + 5
             end = (try line.find_from("\"", start)).ok()?
         }
-        if !line.is_empty() {
-            let target = seal_target(resolve_url(base_url, line[start..end].clone()), key, route)?
+        let uri = line[start..end].clone()
+        if scheme_of(uri) == .Some("data") {
+            out.push_str(line)
+        } else if !line.is_empty() {
+            let target = seal_target(resolve_url(base_url, uri), key, route)?
             out.push_str(line[0..start].clone())
             out.push_str(route)
             out.push_str("?u=")
@@ -86,35 +122,37 @@ priv fn rewrite_hls_playlist(text: str, base_url: str, route: str, key: [u8]) ->
     (try out.to_str()).ok()
 }
 
-/// Resolves a relative HLS URI against a base URL.
+/// Resolves an HLS URI against the address of its playlist, as a browser would, except that `..` is left to the server.
 pub fn resolve_url(base: str, rel: str) -> str {
-    if rel.starts_with("http://") || rel.starts_with("https://") { return rel.clone() }
-    if rel.starts_with("//") {
-        let scheme = if base.starts_with("http://") { "http:" } else { "https:" }
-        return "${scheme}${rel}"
+    if scheme_of(rel) is .Some(scheme) {
+        // The network layer and AVPlayer know these in lower case only.
+        if scheme == "http" || scheme == "https" { return "${scheme}${rel[scheme.len()..]}" }
+        return rel.clone()
     }
-    if rel.starts_with("/") { return "${url_origin(base)}${rel}" }
-    "${url_dir(base)}${rel}"
+    let page = split_at(base, "#").0
+    if rel.is_empty() { return page }
+    if rel.starts_with("//") { return "${scheme_of(page) ?? "https"}:${rel}" }
+    let (path, _) = split_at(page, "?")
+    let host_start = match (try path.find("://")) { .Ok(i) => i + 3, .Err(_) => 0 }
+    let host_end = (try path.find_from("/", host_start)).ok() ?? path.len()
+    let origin = path[0..host_end].clone()
+    if rel.starts_with("/") { return "${origin}${rel}" }
+    if host_end == path.len() { return "${origin}/${rel}" }
+    if rel.starts_with("?") { return "${path}${rel}" }
+    let dir_end = (try path.rfind("/")).ok() ?? host_end
+    "${path[0..(dir_end + 1)]}${rel}"
 }
 
-priv fn url_origin(url: str) -> str {
-    let .Ok(scheme_end) = (try url.find("://")) else { return "" }
-    let host_start = scheme_end + 3
-    match (try url.find_from("/", host_start)) {
-        .Ok(slash) => url[0..slash].clone()
-        .Err(_) => url.clone()
+/// The scheme of an absolute URI, in lower case: `https` in `HTTPS://host/`.
+priv fn scheme_of(uri: str) -> Option<str> {
+    let bytes = std.bytes.of_str(uri)
+    let n: u64 = 0
+    while n < bytes.len() {
+        let c = bytes[n]
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        if c == ':' && n > 0 { return .Some(bloodtv.core.ascii_lower(uri[0..n].clone())) }
+        if !letter && (n == 0 || !((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')) { return .None }
+        n += 1
     }
-}
-
-priv fn url_dir(url: str) -> str {
-    let clean_end = url.len()
-    if (try url.find("?")) is .Ok(q) && q < clean_end { clean_end = q }
-    let clean = url[0..clean_end].clone()
-    let b = std.bytes.of_str(clean)
-    let i = b.len()
-    while i > 0 {
-        i -= 1
-        if b[i] == '/' { return clean[0..(i + 1)].clone() }
-    }
-    "${clean}/"
+    .None
 }

@@ -79,6 +79,24 @@ test "resolve_url and rewrite_hls_playlist cover all URI forms" {
     assert resolve_url("https://onlyhost", "/p.ts") == "https://onlyhost/p.ts"
     assert resolve_url(base, "http://direct.example/x.ts") == "http://direct.example/x.ts"
 
+    // Absolute in any case, and schemes that aren't fetched.
+    assert resolve_url(base, "HTTP://cdn/Seg.ts") == "http://cdn/Seg.ts"
+    assert resolve_url(base, "data:text/plain;base64,AAAA") == "data:text/plain;base64,AAAA"
+    assert resolve_url(base, "skd://key/1") == "skd://key/1"
+    // A colon later in a name is no scheme.
+    assert resolve_url(base, "12:30/seg.ts") == "https://cdn.example/live/hd/12:30/seg.ts"
+    assert resolve_url(base, "a/b:c.ts") == "https://cdn.example/live/hd/a/b:c.ts"
+    // Only the query changes, and slashes in the old one don't count.
+    assert resolve_url(base, "?n=2") == "https://cdn.example/live/hd/master.m3u8?n=2"
+    assert resolve_url("http://h/a/live.m3u8?t=x/y#f/g", "seg.ts") == "http://h/a/seg.ts"
+    assert resolve_url(base, "") == base
+    // A base without a path.
+    assert resolve_url("http://h", "seg.ts") == "http://h/seg.ts"
+    assert resolve_url("http://h?x=1", "/seg.ts") == "http://h/seg.ts"
+    assert resolve_url("http://h?x=a/b", "seg.ts") == "http://h/seg.ts"
+    assert resolve_url("http://h", "?n=2") == "http://h/?n=2"
+    assert resolve_url("HTTP://h/a.m3u8", "//cdn/b.ts") == "http://cdn/b.ts"
+
     let m3u8 = """
 #EXTM3U
 #EXT-X-VERSION:3
@@ -102,6 +120,12 @@ seg1.ts
         assert open_target("${segment}00", key, route) is .None
         assert open_target("nothex", key, route) is .None
         assert open_target("00", key, route) is .None
+
+        // A key inside the playlist has nothing to fetch; a link of any other kind stays hidden.
+        let inline = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"DATA:;base64,AAAA\",IV=0x1\nseg1.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"ftp://user:pass@host/key\"\n"
+        let kept = rewrite_hls_playlist(inline, "https://cdn.example/live/index.m3u8", route, key) ?? ""
+        assert kept.contains("#EXT-X-KEY:METHOD=AES-128,URI=\"DATA:;base64,AAAA\",IV=0x1\n${route}?u=")
+        assert !kept.contains("cdn.example") && !kept.contains("pass") && !kept.contains("ftp")
     }
 }
 
@@ -122,6 +146,14 @@ test "relay prepare chooses direct vs HLS proxy vs TS segmenter cleanly" {
         let (u_mp4, b_mp4) = relay.prepare(mp4_direct)
         assert u_mp4 == "https://cdn.example/movie.mp4" && b_mp4 == "MP4 Direct"
 
+        // A film is a file, not a live MPEG-TS stream, whatever the address starts with.
+        let mp4_http = bloodtv.core.Channel { name: "VOD", url: "http://iptv.example/movie/u/p/7.mp4" }
+        let (u_http, b_http) = relay.prepare(mp4_http)
+        assert u_http == mp4_http.url && b_http == "MP4 Direct"
+        let mov_ua = bloodtv.core.Channel { name: "VOD", url: "https://cdn.example/7.MOV?t=a.b", user_agent: "VLC/3.0" }
+        let (u_mov, b_mov) = relay.prepare(mov_ua)
+        if std.os.target() is .Windows { assert u_mov == mov_ua.url } else { assert u_mov.ends_with("/film.mov") && b_mov == "MP4 Relay" }
+
         // Media Foundation opens films itself, over plain HTTP and as Matroska too.
         let mkv = bloodtv.core.Channel { name: "Film", url: "http://iptv.example/movie/u/p/7.mkv" }
         let (u_mkv, b_mkv) = relay.prepare(mkv)
@@ -135,6 +167,194 @@ test "relay prepare chooses direct vs HLS proxy vs TS segmenter cleanly" {
         let ts = bloodtv.core.Channel { name: "Raw TS", url: "http://iptv.example/live/101.ts" }
         let (u3, b3) = relay.prepare(ts)
         assert u3.starts_with("http://${lan}:${relay.port}/") && u3.ends_with("/live.m3u8") && b3 == "TS -> HLS Relay"
+    }
+}
+
+test "byte ranges parse and clip like a web server's" {
+    assert parse_range("bytes=0-1") == .Some(ByteRange { first: .Some(0), last: .Some(1) })
+    assert parse_range(" Bytes=500-") == .Some(ByteRange { first: .Some(500) })
+    assert parse_range("bytes=-200") == .Some(ByteRange { last: .Some(200) })
+    for bad in ["bytes=-", "bytes=9-3", "bytes=0-1,5-6", "bytes=a-1", "items=0-1", ""] { assert parse_range(bad) is .None }
+
+    for value in ["0-1", "500-", "-200"] { assert parse_range("bytes=${value}") is .Some(r) && r.text() == value }
+
+    assert ByteRange { first: .Some(0), last: .Some(9999) }.within(100) == .Some((0, 99))
+    assert ByteRange { first: .Some(10) }.within(100) == .Some((10, 99))
+    assert ByteRange { last: .Some(30) }.within(100) == .Some((70, 99))
+    assert ByteRange { last: .Some(300) }.within(100) == .Some((0, 99))
+    assert ByteRange { last: .Some(0) }.within(100) is .None
+    assert ByteRange { first: .Some(100) }.within(100) is .None
+    assert ByteRange {}.within(0) is .None
+
+    assert content_range_total("bytes 0-1/4000") == .Some(4000)
+    assert content_range_total("bytes 0-1/*") is .None
+    assert content_range_total("") is .None
+
+    assert parse_request("GET /a HTTP/1.1\r\nHost: h\r\nrange: bytes=2-3\r\n\r\n") == .Some(("GET", "/a", .Some(ByteRange { first: .Some(2), last: .Some(3) })))
+    assert parse_request("GET /a HTTP/1.1\r\n\r\n") == .Some(("GET", "/a", .None))
+    assert parse_request("GET /a") is .None
+}
+
+/// A provider of `film` at any path: `/film*` honours Range, `/plain*` ignores it, and both refuse a request without
+/// the "FilmUA" User-Agent. `/list*` is a playlist with one file of each kind and another playlist.
+priv fn run_film_upstream(raw_fd: i32, film: [u8], stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
+    let fd = std.os.from_raw(raw_fd)
+    while !stop.with({ s => s.load(.Acquire) }) {
+        let .Ok(c) = try std.sys.Net.accept_nonblocking(fd) else {
+            std.time.sleep(std.time.millis(3))
+            continue
+        }
+        let _ = try std.sys.Net.set_nonblocking(c, false)
+        let req = std.bytes.Bytes.with_capacity(1024)
+        let _ = try std.sys.Net.recv_upto(c, mut req, 4096)
+        let text = req.to_str() ?? ""
+        let range: Option<ByteRange> = if parse_request(text) is .Some((_, target, asked)) && !target.starts_with("/plain") { asked } else { .None }
+        if text.starts_with("GET /list") {
+            let list = std.bytes.of_str("#EXTM3U\n#EXTINF:2,\n#EXT-X-BYTERANGE:10@20\nfilm.ts\n#EXTINF:2,\nplain.ts\n#EXTINF:2,\nlist\n")
+            let part: Option<(u64, u64)> = match range { .Some(asked) => asked.within(list.len()), .None => .None }
+            if part is .Some((from, to)) {
+                let _ = try std.sys.Net.send(c, http_head(206, "text/plain", to - from + 1, "Content-Range: bytes ${from}-${to}/${list.len()}\r\n").view_of())
+                let _ = try std.sys.Net.send(c, list[from..(to + 1)])
+            } else {
+                let _ = try std.sys.Net.send(c, http_head(200, "text/plain", list.len(), "").view_of())
+                let _ = try std.sys.Net.send(c, list)
+            }
+        } else if !text.contains("FilmUA") {
+            let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+        } else if range is .Some(asked) {
+            if asked.within(film.len()) is .Some((from, to)) {
+                let _ = try std.sys.Net.send(c, http_head(206, "video/mp4", to - from + 1, "Content-Range: bytes ${from}-${to}/${film.len()}\r\n").view_of())
+                let _ = try std.sys.Net.send(c, film[from..(to + 1)])
+            } else {
+                let _ = try std.sys.Net.send(c, http_head(416, "text/plain", 0, "").view_of())
+            }
+        } else {
+            let _ = try std.sys.Net.send(c, http_head(200, "application/octet-stream", film.len(), "").view_of())
+            let _ = try std.sys.Net.send(c, film)
+        }
+        std.sys.Net.close_quiet(move c)
+    }
+    let _ = std.os.into_raw(move fd)
+}
+
+/// Puts a film on and returns its path on the relay.
+priv fn film_path(relay: Relay, url: str, user_agent: str) -> str needs { std.sys.Net } {
+    let (local, _) = relay.prepare(bloodtv.core.Channel { name: "Film", url: url.clone(), user_agent: user_agent.clone() })
+    local[((try local.find("/s/")).ok() ?? 0)..].clone()
+}
+
+/// Headers and body of a reply to a request with a Range header (none if `range` is empty).
+priv fn http_get_range(port: u16, method: str, path: str, range: str) -> (str, Vec<u8>) needs { std.sys.Net } {
+    let .Ok(fd) = (try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None)) else { return ("", []) }
+    defer std.sys.Net.close_quiet(move fd)
+    let asked = if range.is_empty() { "" } else { "Range: ${range}\r\n" }
+    if (try std.sys.Net.send(fd, std.bytes.of_str("${method} ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${asked}\r\n"))).is_err() { return ("", []) }
+    let out = std.bytes.Bytes.new()
+    loop {
+        let n = (try std.sys.Net.recv_upto(fd, mut out, 65_536)).ok() ?? 0
+        if n == 0 { break }
+    }
+    let raw = out.into_vec()
+    let at = std.bytes.find(raw, 0, raw.len(), b"\r\n\r\n")
+    if at + 4 > raw.len() { return ("", []) }
+    (std.text.from_utf8_lossy(raw[0..at]), raw.slice(at + 4, raw.len()))
+}
+
+test "films and HLS files that need their own headers are relayed in the parts the player asks for" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        // Three slices long.
+        let film: Vec<u8> = []
+        for i in 0..2_000_000u64 { film.push(((i * 7 + i / 251) % 256).to_u8()) }
+        let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move up_listener)
+        let up_port = std.sys.Net.local_port(up_listener)?
+        let up_raw = up_listener.borrow().raw_fd()
+        let _ = try std.sys.Net.set_nonblocking(up_listener, true)
+        let up_stop = Shared.new_atomic(false)
+        defer Shared.release_atomic(move up_stop)
+
+        let (relay, r_listener) = Relay.open()?
+        defer {
+            relay.stop()
+            relay.release()
+            std.sys.Net.close_quiet(move r_listener)
+        }
+        let port = relay.port
+        let r_raw = r_listener.borrow().raw_fd()
+        let ch = std.sync.Channel.new<Relay>(4)
+        defer std.sync.Channel.close_drain(move ch, { move r => r.release() })
+        send_relay_ch(ch, relay.share())
+
+        ch.with_receiver { given =>
+            scope {
+                let up_task = fork {
+                    let s = up_stop.share()
+                    run_film_upstream(up_raw, film, s)
+                    Shared.release_atomic(move s)
+                }
+                let http_task = fork {
+                    let rx = given.share()
+                    defer std.sync.Receiver.release(move rx)
+                    if move (try rx.recv()).ok() is .Some(r) {
+                        let fd = std.os.from_raw(r_raw)
+                        r.serve(fd)
+                        let _ = std.os.into_raw(move fd)
+                        r.release()
+                    }
+                }
+
+                let path = film_path(relay, "http://127.0.0.1:${up_port}/film.mp4", "FilmUA")
+                let first = http_get_range(port, "GET", path, "bytes=0-1")
+                let middle = http_get_range(port, "GET", path, "bytes=100000-1900000")
+                let rest = http_get_range(port, "GET", path, "bytes=1999000-")
+                let tail = http_get_range(port, "GET", path, "bytes=-500")
+                let past = http_get_range(port, "GET", path, "bytes=2000000-")
+                let all = http_get_range(port, "GET", path, "")
+                let head = http_get_range(port, "HEAD", path, "")
+                let old = path
+
+                // HLS with many segments in one file.
+                let hls = film_path(relay, "http://127.0.0.1:${up_port}/list.m3u8", "FilmUA")
+                let list = std.text.from_utf8_lossy(http_get_range(port, "GET", hls, "bytes=0-9").1)
+                let files = list.lines().filter({ l => l.contains("?u=") }).map({ l => "${hls}?u=${split_at(l, "?u=").1}" })
+                let hls_part = http_get_range(port, "GET", files[0], "bytes=20-29")
+                let hls_past = http_get_range(port, "GET", files[0], "bytes=2000000-")
+                let hls_whole = http_get_range(port, "GET", files[0], "")
+                let hls_cut = http_get_range(port, "GET", files[1], "bytes=20-29")
+                let hls_cut_past = http_get_range(port, "GET", files[1], "bytes=2000000-")
+                let hls_nested = http_get_range(port, "GET", files[2], "bytes=0-9")
+
+                let plain = http_get_range(port, "GET", film_path(relay, "http://127.0.0.1:${up_port}/plain.mp4", "FilmUA"), "bytes=10-19")
+                let stale = http_get_range(port, "GET", old, "bytes=0-1")
+                let refused = http_get_range(port, "GET", film_path(relay, "http://127.0.0.1:${up_port}/film.mp4", "Other"), "bytes=0-1")
+
+                up_stop.with { s => s.store(true, .Release) }
+                relay.stop()
+                std.tasks.Task.join_ok(move up_task)
+                std.tasks.Task.join_ok(move http_task)
+
+                assert first.0.starts_with("HTTP/1.1 206") && first.0.contains("Content-Range: bytes 0-1/2000000") && first.0.contains("Content-Type: video/mp4")
+                assert first.1 == film.slice(0, 2)
+                assert middle.0.contains("Content-Length: 1800001") && middle.1 == film.slice(100_000, 1_900_001)
+                assert rest.0.contains("Content-Range: bytes 1999000-1999999/2000000") && rest.1 == film.slice(1_999_000, 2_000_000)
+                assert tail.0.contains("Content-Range: bytes 1999500-1999999/2000000") && tail.1 == film.slice(1_999_500, 2_000_000)
+                assert past.0.starts_with("HTTP/1.1 416")
+                assert all.0.starts_with("HTTP/1.1 200") && all.0.contains("Accept-Ranges: bytes") && all.1 == film
+                assert head.0.starts_with("HTTP/1.1 200") && head.0.contains("Content-Length: 2000000") && head.1.is_empty()
+                assert plain.0.starts_with("HTTP/1.1 206") && plain.0.contains("Content-Type: video/mp4") && plain.1 == film.slice(10, 20)
+                assert files.len() == 3
+                for got in [hls_part, hls_cut] {
+                    assert got.0.starts_with("HTTP/1.1 206") && got.0.contains("Content-Range: bytes 20-29/2000000") && got.1 == film.slice(20, 30)
+                }
+                assert hls_past.0.starts_with("HTTP/1.1 416") && hls_cut_past.0.starts_with("HTTP/1.1 416")
+                assert hls_whole.0.starts_with("HTTP/1.1 200") && hls_whole.1 == film
+                // A playlist is always rewritten whole.
+                assert hls_nested.0.starts_with("HTTP/1.1 200") && std.text.from_utf8_lossy(hls_nested.1).lines().len() == list.lines().len()
+                assert stale.0.starts_with("HTTP/1.1 404")
+                assert refused.0.starts_with("HTTP/1.1 502")
+            }
+        }
     }
 }
 
@@ -625,8 +845,27 @@ test "switching channels isolates stale generations from the new stream's bytes,
     }
 }
 
+test "the pump gives up on failures in a row, not on drops over an evening" {
+    let dead = Retry {}
+    assert dead.after(false, 5) is .Some(_) && dead.after(false, 5) is .Some(_) && dead.after(false, 5) is .None
+
+    let evening = Retry {}
+    for _ in 0..50u64 { assert evening.after(true, 600_000) == .Some(600) }
+    // Two failures while the provider restarts, then it is back.
+    assert evening.after(false, 5) == .Some(600) && evening.after(false, 5) == .Some(1200)
+    assert evening.after(true, 600_000) == .Some(600)
+    assert evening.after(false, 5) is .Some(_)
+
+    // One that sends a little and hangs up each time is asked less and less often.
+    let flaky = Retry {}
+    let waits: Vec<u64> = []
+    for _ in 0..8u64 { waits.push(flaky.after(true, 100) ?? 0) }
+    assert waits == [600, 1200, 2400, 2400, 2400, 2400, 10_000, 10_000]
+}
+
 /// An upstream that never ends a response: it logs `open <path>` per request and `close <path>` once the relay
-/// hangs up. `/down*` answers 503 at once and `/hang*` never answers.
+/// hangs up. `/down*` answers 503 at once, `/hang*` never answers, `/drop*` sends a stream and hangs up, and
+/// `/page*` sends a web page and hangs up.
 priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
     let fd = std.os.from_raw(raw_fd)
     let ts = make_test_ts_stream()
@@ -642,6 +881,13 @@ priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Share
             log.with_mutex { mut l => l.push("open ${path}") }
             if path.starts_with("/down") {
                 let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+                std.sys.Net.close_quiet(move c)
+            } else if path.starts_with("/page") {
+                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nAccount expired"))
+                std.sys.Net.close_quiet(move c)
+            } else if path.starts_with("/drop") {
+                let _ = try std.sys.Net.send(c, http_head(200, "video/mp2t", ts.len(), "").view_of())
+                let _ = try std.sys.Net.send(c, ts.view_of())
                 std.sys.Net.close_quiet(move c)
             } else {
                 if !path.starts_with("/hang") {
@@ -766,7 +1012,7 @@ test "switching or stopping a channel hangs up its upstream connection and never
                 // A late request for the channel we left is refused without contacting the provider.
                 let stale_resp = http_get_raw(r_port, "GET", hls_path)
 
-                // Outlast the pump's 800ms retry delay so any reconnect would show up.
+                // Outlast the pump's 600ms retry delay so any reconnect would show up.
                 std.time.sleep(std.time.millis(1000))
                 let down_opens = times_logged(log, "open /down.ts")
                 let a_opens = times_logged(log, "open /a.ts")
@@ -787,6 +1033,79 @@ test "switching or stopping a channel hangs up its upstream connection and never
                 assert stale_resp.starts_with("HTTP/1.1 404")
                 assert down_opens == 1 && a_opens == 1 && b_opens == 1 && hang_opens == 1
                 assert !end.connected && end.error is .None && end.bytes_received == 0
+            }
+        }
+    }
+}
+
+test "the pump reconnects after every drop, and gives up on a page that isn't a stream" {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move up_listener)
+        let up = "http://127.0.0.1:${std.sys.Net.local_port(up_listener)?}"
+        let up_raw = up_listener.borrow().raw_fd()
+        let _ = try std.sys.Net.set_nonblocking(up_listener, true)
+        let up_stop = Shared.new_atomic(false)
+        defer Shared.release_atomic(move up_stop)
+        let log: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex(move log)
+        let (relay, r_listener) = Relay.open()?
+        defer {
+            relay.stop()
+            relay.release()
+            std.sys.Net.close_quiet(move r_listener)
+        }
+        let ch = std.sync.Channel.new<Relay>(2)
+        defer std.sync.Channel.close_drain(move ch, { move r => r.release() })
+        send_relay_ch(ch, relay.share())
+
+        ch.with_receiver { given =>
+            scope {
+                let up_task = fork {
+                    let l = log.share()
+                    let s = up_stop.share()
+                    run_live_upstream(up_raw, l, s)
+                    Shared.release_mutex(move l)
+                    Shared.release_atomic(move s)
+                }
+                let pump_task = fork {
+                    let rx = given.share()
+                    defer std.sync.Receiver.release(move rx)
+                    if move (try rx.recv()).ok() is .Some(r) {
+                        r.run_pump()
+                        r.release()
+                    }
+                }
+
+                // Three failures used to be the limit for the whole channel.
+                let _ = relay.prepare(bloodtv.core.Channel { name: "Drops", url: "${up}/drop.ts" })
+                for _ in 0..800u64 {
+                    if times_logged(log, "open /drop.ts") >= 4 { break }
+                    std.time.sleep(std.time.millis(10))
+                }
+                let drops = times_logged(log, "open /drop.ts")
+                let dropping = relay.status()
+
+                // The next channel starts without waiting for the last one's retry.
+                let clock = std.time.Timer.start()
+                let _ = relay.prepare(bloodtv.core.Channel { name: "Page", url: "${up}/page" })
+                let page_open = wait_logged(log, "open /page")
+                let switch_ms = clock.elapsed_ms()
+                for _ in 0..500u64 {
+                    if relay.status().error is .Some(_) { break }
+                    std.time.sleep(std.time.millis(10))
+                }
+                let page = relay.status()
+                let pages = times_logged(log, "open /page")
+
+                up_stop.with { s => s.store(true, .Release) }
+                relay.stop()
+                std.tasks.Task.join_ok(move up_task)
+                std.tasks.Task.join_ok(move pump_task)
+
+                assert drops == 4 && dropping.error is .None && dropping.segments_ready > 0
+                assert page_open && switch_ms < 500
+                assert page.error == .Some(CONNECTION_LOST) && pages == 3
             }
         }
     }

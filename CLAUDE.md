@@ -52,7 +52,8 @@ State lives in `~/Library/Application Support/BloodTV` (Linux: `$XDG_DATA_HOME/B
 
 `Relay.prepare` picks the URL that AVPlayer opens:
 
-- `https://` HLS or direct files with no custom headers: played directly.
+- `https://` HLS, and MP4 films over HTTP or HTTPS, with no custom headers: played directly.
+- MP4 films with a custom User-Agent or Referer: fetched by the relay in slices as AVPlayer asks for byte ranges (`relay/film.blood`), never held whole.
 - Other HLS (plain HTTP, or custom User-Agent/Referer): proxied through the localhost relay, which rewrites playlist URLs.
 - Everything else, including raw `.ts` and extensionless URLs: `run_pump` streams it into `core`'s `TsSegmenter`, served as live HLS.
 

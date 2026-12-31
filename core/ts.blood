@@ -3,8 +3,9 @@
 /// AVFoundation natively plays HLS playlists whose segments are MPEG-TS files, so turning an
 /// arbitrary raw live MPEG-TS IPTV stream into AVPlayer-playable HLS only requires:
 /// 1. Syncing to 188-byte `0x47` packets across arbitrary network chunks
-/// 2. Caching the latest PAT (PID 0) and PMT packets and identifying the video PID
-/// 3. Cutting clean segments at keyframe / Random-Access-Indicator boundaries (with PTS timing)
+/// 2. Caching the latest PAT (PID 0) and PMT packets and identifying the video PID (or a radio channel's audio PID)
+/// 3. Cutting clean segments at keyframe / Random-Access-Indicator boundaries (with PTS timing), or between
+///    sounds when there is no picture
 /// 4. Prepending PAT + PMT to each new segment and emitting a sliding-window live `.m3u8`.
 namespace bloodtv.core
 
@@ -101,6 +102,42 @@ pub fn parse_pmt_video_pid(pkt: [u8], info: TsPacketInfo) -> Option<(u16, u8)> {
     .None
 }
 
+/// Extracts the first audio PID from a PMT packet that holds its whole section and names no video.
+pub fn parse_pmt_audio_only_pid(pkt: [u8], info: TsPacketInfo) -> Option<u16> {
+    if parse_pmt_video_pid(pkt, info) is .Some(_) { return .None }
+    if !info.pusi || !info.has_payload || info.payload_offset >= TS_PACKET_SIZE { return .None }
+    let sec = info.payload_offset + 1 + pkt[info.payload_offset].to_u64()
+    if sec + 12 >= TS_PACKET_SIZE || pkt[sec] != 0x02 { return .None }
+    let sec_end = sec + 3 + (((pkt[sec + 1] & 0x0F).to_u64() << 8) | pkt[sec + 2].to_u64())
+    // A longer list goes on in the next packet and may still name a video.
+    if sec_end > TS_PACKET_SIZE || sec_end < 4 { return .None }
+    let limit = sec_end - 4
+    let pos = sec + 12 + (((pkt[sec + 10] & 0x0F).to_u64() << 8) | pkt[sec + 11].to_u64())
+    while pos + 5 <= limit {
+        let epid = (((pkt[pos + 1] & 0x1F).to_u64() << 8) | pkt[pos + 2].to_u64()).to_u16()
+        let next = pos + 5 + (((pkt[pos + 3] & 0x0F).to_u64() << 8) | pkt[pos + 4].to_u64())
+        if is_audio_stream(pkt[pos], pkt[(pos + 5)..std.num.min(next, limit)]) { return .Some(epid) }
+        pos = next
+    }
+    .None
+}
+
+/// MPEG audio, AAC, AC-3 and E-AC-3. DVB sends the last two as private data and names them in a descriptor.
+priv fn is_audio_stream(stype: u8, descriptors: [u8]) -> bool {
+    match stype {
+        0x03 | 0x04 | 0x0F | 0x11 | 0x81 | 0x87 => return true
+        0x06 => {}
+        _ => return false
+    }
+    let at: u64 = 0
+    while at + 2 <= descriptors.len() {
+        // AC-3, E-AC-3, DTS, AAC
+        if descriptors[at] == 0x6A || descriptors[at] == 0x7A || descriptors[at] == 0x7B || descriptors[at] == 0x7C { return true }
+        at += 2 + descriptors[at + 1].to_u64()
+    }
+    false
+}
+
 /// Extracts the 33-bit PTS (90 kHz ticks) from a PES header when PUSI is set.
 pub fn parse_pes_pts(pkt: [u8], info: TsPacketInfo) -> Option<u64> {
     if !info.pusi || !info.has_payload { return .None }
@@ -158,26 +195,49 @@ pub fn pts_delta_seconds(start: u64, end: u64) -> f64 {
     diff.to_f64() / PTS_CLOCK.to_f64()
 }
 
+/// Whether the clock was set anew between two timestamps: an advert, a restarted encoder, a new connection. Pictures
+/// don't arrive in the order they are shown, so a timestamp slightly before the last one is normal.
+pub fn pts_jumped(last: u64, next: u64) -> bool {
+    let ahead = if next >= last { next - last } else { (PTS_MOD - last) + next }
+    ahead > PTS_CLOCK * 10 && PTS_MOD - ahead > PTS_CLOCK * 3
+}
+
 pub struct TsSegment {
     pub seq: u64
     pub duration: f64
+    /// The clock was set anew where this segment starts.
+    pub discontinuity: bool = false
     pub data: Vec<u8>
 }
 
+/// 16 MB at the usual limit: over 5 seconds between keyframes at 25 Mbit/s.
+priv const KEYFRAME_ROOM: u64 = 8
+
 pub struct TsSegmenter {
     pub target_secs: f64 = 2.0
+    /// Where a segment ends if nothing marks a better place. Video with keyframes gets `KEYFRAME_ROOM` times as much.
     pub max_seg_bytes: u64 = 2_097_152
     pub window_size: u64 = 6
     pub next_seq: u64 = 1
     pub pmt_pid: Option<u16> = .None
     pub video_pid: Option<u16> = .None
     pub video_codec: u8 = STREAM_TYPE_H264
+    /// The sound that times the segments of a channel without video.
+    pub audio_pid: Option<u16> = .None
+    /// Packets read so far. A reply that isn't MPEG-TS, such as an error page, has none.
+    pub packets: u64 = 0
     pub pat_packet: Vec<u8> = []
     pub pmt_packet: Vec<u8> = []
     priv leftover: std.bytes.Bytes = std.bytes.Bytes.new()
     priv current: std.bytes.Bytes = std.bytes.Bytes.new()
     priv seg_start_pts: Option<u64> = .None
     priv last_pts: Option<u64> = .None
+    /// The video has shown a keyframe, and has not since gone a whole segment without one.
+    priv has_keyframes: bool = false
+    /// The current segment starts where the clock was set anew.
+    priv after_jump: bool = false
+    /// Such segments that have left the window, for `EXT-X-DISCONTINUITY-SEQUENCE`.
+    priv jumps_gone: u64 = 0
     pub segments: Vec<TsSegment> = []
 }
 
@@ -228,6 +288,7 @@ pub fn TsSegmenter.flush(mut s: TsSegmenter) -> bool {
 
 priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
     let .Some(info) = parse_ts_packet(pkt) else { return false }
+    s.packets += 1
     let cut = false
 
     // Track PAT
@@ -244,26 +305,44 @@ priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
             s.video_pid = .Some(vpid)
             s.video_codec = codec
             s.pmt_packet = slice_to_vec(pkt)
+        } else if s.video_pid is .None && parse_pmt_audio_only_pid(pkt, info) is .Some(apid) {
+            s.audio_pid = .Some(apid)
+            s.pmt_packet = slice_to_vec(pkt)
         }
     }
 
-    // Track video PTS and keyframe cut points
+    // Track video PTS and keyframe cut points. Without video the sound gives the time, and any of its
+    // frames can start a segment.
     let is_video = match s.video_pid { .Some(vpid) => info.pid == vpid, .None => false }
-    if is_video {
+    let is_radio = s.video_pid is .None && s.audio_pid is .Some(apid) && info.pid == apid
+    if is_video || is_radio {
         let pts = parse_pes_pts(pkt, info)
         if pts is .Some(p) {
+            if s.last_pts is .Some(last) && pts_jumped(last, p) {
+                if !s.current.is_empty() {
+                    s.commit_segment(s.current_duration())
+                    cut = true
+                }
+                s.after_jump = true
+                s.seg_start_pts = .None
+            }
             if s.seg_start_pts is .None { s.seg_start_pts = .Some(p) }
             s.last_pts = .Some(p)
         }
         let elapsed = s.current_duration()
-        if elapsed >= s.target_secs && !s.current.is_empty() && is_video_keyframe(pkt, info, s.video_codec) {
+        let can_start = if is_video { is_video_keyframe(pkt, info, s.video_codec) } else { pts is .Some(_) }
+        if is_video && can_start { s.has_keyframes = true }
+        if elapsed >= s.target_secs && !s.current.is_empty() && can_start {
             s.commit_segment(elapsed)
             s.seg_start_pts = pts
             s.last_pts = pts
             cut = true
         }
-    } else if s.current.len() >= s.max_seg_bytes {
-        // Fallback cut if stream has no video PID or no RAI/IDR markers
+    }
+    // Fallback cut if stream has no video PID or no RAI/IDR markers
+    let full = s.current.len() >= s.max_seg_bytes * KEYFRAME_ROOM
+    if !cut && (full || ((!is_video || info.pusi) && s.current.len() >= s.byte_limit())) {
+        if full { s.has_keyframes = false }
         let elapsed = s.current_duration()
         s.commit_segment(if elapsed > 0.2 { elapsed } else { s.target_secs })
         s.seg_start_pts = s.last_pts
@@ -284,6 +363,13 @@ priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
     cut
 }
 
+/// How long the current segment may grow without a keyframe to end it.
+priv fn TsSegmenter.byte_limit(s: TsSegmenter) -> u64 {
+    // With no video or no clock there is no keyframe to wait for. A video that has shown none by now has none we know.
+    let hopeless = s.video_pid is .None || s.seg_start_pts is .None || (!s.has_keyframes && s.current_duration() >= s.target_secs * 2.0)
+    if hopeless { s.max_seg_bytes } else { s.max_seg_bytes * KEYFRAME_ROOM }
+}
+
 priv fn TsSegmenter.current_duration(s: TsSegmenter) -> f64 {
     match (s.seg_start_pts, s.last_pts) {
         (.Some(a), .Some(b)) => pts_delta_seconds(a, b)
@@ -295,8 +381,10 @@ priv fn TsSegmenter.commit_segment(mut s: TsSegmenter, dur: f64) {
     let data = std.bytes.Bytes.into_vec(std.mem.take(mut s.current))
     let seq = s.next_seq
     s.next_seq += 1
-    s.segments.push(TsSegment { seq, duration: dur, data })
+    s.segments.push(TsSegment { seq, duration: dur, discontinuity: s.after_jump, data })
+    s.after_jump = false
     while s.segments.len() > s.window_size {
+        if s.segments[0].discontinuity { s.jumps_gone += 1 }
         let _ = try s.segments.remove(0)
     }
 }
@@ -326,9 +414,14 @@ pub fn TsSegmenter.playlist(s: TsSegmenter) -> str {
     out.push_u64(target)
     out.push_str("\n#EXT-X-MEDIA-SEQUENCE:")
     out.push_u64(s.segments[0].seq)
+    if s.jumps_gone > 0 {
+        out.push_str("\n#EXT-X-DISCONTINUITY-SEQUENCE:")
+        out.push_u64(s.jumps_gone)
+    }
     out.push_str("\n")
 
     for seg in s.segments {
+        if seg.discontinuity { out.push_str("#EXT-X-DISCONTINUITY\n") }
         out.push_str("#EXTINF:")
         out.push_str(format_duration(seg.duration))
         out.push_str(",\nseg-")

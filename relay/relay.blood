@@ -1,9 +1,10 @@
 /// HTTP relay for BloodTV. It listens on the LAN so an AirPlay device can fetch relayed streams,
 /// but serves other devices only while playback is on one (`Relay.set_remote`).
 ///
-/// Serves two routes under a random secret path token (`http://<lan-ip>:<port>/s/<secret>/<gen>/...`):
+/// Serves three routes under a random secret path token (`http://<lan-ip>:<port>/s/<secret>/<gen>/...`):
 /// 1. Live MPEG-TS -> HLS segmenter (`live.m3u8` + `seg-<N>.ts`), so AVFoundation plays raw `.ts` IPTV feeds.
 /// 2. HLS proxy (`hls`), injecting custom User-Agent / Referer headers and sealing nested URLs.
+/// 3. Film proxy (`film.mp4`), adding the same headers to the parts AVPlayer asks for.
 namespace bloodtv.relay
 
 priv const MIME_HLS: str = "application/vnd.apple.mpegurl"
@@ -25,6 +26,8 @@ priv struct ActiveChannel {
     user_agent: str = ""
     referrer: str = ""
     is_ts: bool = false
+    is_film: bool = false
+    is_vod: bool = false
     segmenter: bloodtv.core.TsSegmenter = bloodtv.core.TsSegmenter.new(2.0, 6)
     /// LAN address in this channel's relay URLs, read at `prepare` so a network change is picked up.
     host: str = "127.0.0.1"
@@ -129,8 +132,10 @@ pub fn Relay.stop_stream(r: Relay) {
 }
 
 /// Prepares a channel for the player and returns the URL it should open, with a badge naming the route.
-/// - Clean HTTPS HLS / Direct MP4 without custom headers -> played directly.
-/// - Films on Windows -> played directly over HTTP too, and Matroska as well as MP4.
+/// - Clean HTTPS HLS -> played directly.
+/// - MP4 films without custom headers, over HTTPS or HTTP -> played directly.
+/// - MP4 films with custom headers -> proxied through the relay in slices.
+/// - Films on Windows -> always played directly, and Matroska as well as MP4.
 /// - HLS with custom headers or HTTP -> proxied through the relay (on macOS, at the Mac's LAN address).
 /// - Raw MPEG-TS -> live segmented into HLS (`live.m3u8` + `seg-N.ts`).
 pub fn Relay.prepare(r: Relay, ch: bloodtv.core.Channel) -> (str, str) needs { std.sys.Net } {
@@ -140,7 +145,7 @@ pub fn Relay.prepare(r: Relay, ch: bloodtv.core.Channel) -> (str, str) needs { s
 
     let matroska = std.os.target() is .Windows && bloodtv.core.is_matroska_url(ch.url)
     let film = matroska || (std.os.target() is .Windows && kind == .Direct)
-    if film || ((kind == .Hls || kind == .Direct) && !has_headers && is_https) {
+    if film || (!has_headers && (kind == .Direct || (kind == .Hls && is_https))) {
         r.stop_stream()
         let badge = if matroska { "MKV Direct" } else if kind == .Hls { "HLS Direct" } else { "MP4 Direct" }
         return (ch.url.clone(), badge)
@@ -149,7 +154,8 @@ pub fn Relay.prepare(r: Relay, ch: bloodtv.core.Channel) -> (str, str) needs { s
     let gen = r.active_gen.with { g => g.fetch_add(1, .AcqRel) + 1 }
     // Only AirPlay needs the LAN address, so elsewhere the relay stays on this machine.
     let host = if std.os.target() is .MacOs { detect_lan_ipv4() } else { "127.0.0.1" }
-    let is_ts = kind != .Hls
+    let is_film = kind == .Direct
+    let is_ts = kind == .MpegTs
     r.state.with_mutex { mut st =>
         st = ActiveChannel {
             gen
@@ -158,12 +164,18 @@ pub fn Relay.prepare(r: Relay, ch: bloodtv.core.Channel) -> (str, str) needs { s
             user_agent: ch.user_agent.clone()
             referrer: ch.referrer.clone()
             is_ts
+            is_film
+            is_vod: ch.is_vod
             pump_needed: is_ts
             connected: !is_ts
         }
     }
     let prefix = "http://${host}:${r.port}/s/${route_token(r, gen)}/${gen}"
-    if is_ts { ("${prefix}/live.m3u8", "TS -> HLS Relay") } else { ("${prefix}/hls", "HLS Relay") }
+    match kind {
+        .MpegTs => ("${prefix}/live.m3u8", "TS -> HLS Relay")
+        .Direct => ("${prefix}/film.${film_ext(ch.url)}", "MP4 Relay")
+        .Hls => ("${prefix}/hls", "HLS Relay")
+    }
 }
 
 /// Feeds synthetic or pre-read MPEG-TS bytes into the current generation (handy for tests!).
@@ -196,22 +208,24 @@ pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, bloodtv.sources.Cur
     loop {
         if r.is_stopping() { break }
 
-        let job: Option<(u64, str, str, str)> = r.state.with_mutex { mut st =>
+        let job: Option<(u64, str, str, str, bool)> = r.state.with_mutex { mut st =>
             if st.pump_needed && st.is_ts && !st.url.is_empty() {
                 st.pump_needed = false
-                .Some((st.gen, st.url.clone(), st.user_agent.clone(), st.referrer.clone()))
+                .Some((st.gen, st.url.clone(), st.user_agent.clone(), st.referrer.clone(), st.is_vod))
             } else {
                 .None
             }
         }
 
-        let .Some((gen, url, ua, rf)) = job else {
+        let .Some((gen, url, ua, rf, is_vod)) = job else {
             std.time.sleep(std.time.millis(25))
             continue
         }
 
-        let attempt: u64 = 0
-        while attempt < 3 && !r.is_stopping() && r.current_gen() == gen {
+        let retry = Retry {}
+        while !r.is_stopping() && r.current_gen() == gen {
+            let before = r.packets(gen)
+            let clock = std.time.Timer.start()
             let res = try bloodtv.sources.stream_url(
                 url,
                 ua,
@@ -229,25 +243,49 @@ pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, bloodtv.sources.Cur
                 },
             )
             if r.is_stopping() || r.current_gen() != gen { break }
-            match res {
-                .Ok(_) => {
-                    // Clean EOF on a live stream: retry briefly once in case upstream rotated.
-                    attempt += 1
-                    if attempt < 3 { std.time.sleep(std.time.millis(600)) }
+            // A recording plays from its start each time, so its connections are always limited.
+            let delivered = !is_vod && r.packets(gen) > before
+            let .Some(wait_ms) = retry.after(delivered, clock.elapsed_ms()) else {
+                let why: Option<bloodtv.sources.NetError> = match res {
+                    .Err(e) => .Some(e.clone())
+                    .Ok(_) => if is_vod { .None } else { .Some(CONNECTION_LOST) }
                 }
-                .Err(err) => {
-                    attempt += 1
-                    if attempt >= 3 {
-                        r.state.with_mutex { mut st =>
-                            if st.gen == gen { st.error = .Some(err.clone()) }
-                        }
-                    } else {
-                        std.time.sleep(std.time.millis(800))
-                    }
-                }
+                r.state.with_mutex { mut st => if st.gen == gen { st.error = why } }
+                break
+            }
+            // In short naps, so the next channel doesn't wait for this one's retry.
+            while wait_ms > 0 && !r.is_stopping() && r.current_gen() == gen {
+                let nap = std.num.min(wait_ms, 25)
+                std.time.sleep(std.time.millis(nap.to_i64()))
+                wait_ms -= nap
             }
         }
     }
+}
+
+priv fn Relay.packets(r: Relay, gen: u64) -> u64 {
+    r.state.with_mutex { st => if st.gen == gen { st.segmenter.packets } else { 0 } }
+}
+
+/// NSURLErrorNetworkConnectionLost, or WinHTTP's and libcurl's name for it.
+priv const CONNECTION_LOST: bloodtv.sources.NetError = .Transport(match std.os.target() { .MacOs => 1005, .Windows => 12030, _ => 56 })
+
+/// How the pump goes on after a live connection ends. Providers close them now and then, and there is no limit to
+/// how often in an evening, so only failures in a row count.
+pub struct Retry {
+    /// Connections in a row that brought no MPEG-TS.
+    pub empty: u64 = 0
+    /// Connections in a row that ended within 10 seconds.
+    pub short: u64 = 0
+}
+
+/// Milliseconds to wait before connecting again, or `.None` to give up.
+pub fn Retry.after(mut t: Retry, delivered: bool, lasted_ms: u64) -> Option<u64> {
+    t.empty = if delivered { 0 } else { t.empty + 1 }
+    if t.empty >= 3 { return .None }
+    t.short = if delivered && lasted_ms >= 10_000 { 0 } else { t.short + 1 }
+    // A provider that keeps hanging up at once isn't hammered.
+    .Some(if t.short <= 1 { 600 } else if t.short == 2 { 1200 } else if t.short <= 6 { 2400 } else { 10_000 })
 }
 
 priv fn send_relay_worker(ch: std.sync.Channel<Relay>, move r: Relay) {
@@ -338,7 +376,7 @@ pub fn Relay.serve_local_only(r: Relay, listener: std.os.Fd) needs { std.sys.Net
             .Ok(client) => {
                 let _ = try std.sys.Net.set_nonblocking(client, false)
                 if bound_client_io(client) && local_peer(client) {
-                    if r.read_route(client, true) is .Some((gen, tail, _, head_only)) {
+                    if r.read_route(client, true) is .Some((gen, tail, _, head_only, _)) {
                         r.answer_ts_route(client, gen, tail, head_only)
                     }
                 }
@@ -351,8 +389,8 @@ pub fn Relay.serve_local_only(r: Relay, listener: std.os.Fd) needs { std.sys.Net
     }
 }
 
-priv fn Relay.read_route(r: Relay, client: std.os.Fd, local: bool) -> Option<(u64, str, str, bool)> needs { std.sys.Net, std.sys.Clock } {
-    let (method, target) = read_request_line(client)?
+priv fn Relay.read_route(r: Relay, client: std.os.Fd, local: bool) -> Option<(u64, str, str, bool, Option<ByteRange>)> needs { std.sys.Net, std.sys.Clock } {
+    let (method, target, range) = read_request(client)?
     if method != "GET" && method != "HEAD" {
         if local || r.remote_allowed() { send_http(client, 405, "text/plain", [], false) }
         return .None
@@ -365,17 +403,19 @@ priv fn Relay.read_route(r: Relay, client: std.os.Fd, local: bool) -> Option<(u6
         if local || r.remote_allowed() { send_http(client, 404, "text/plain", [], head_only) }
         return .None
     }
-    .Some((gen, parts[4].clone(), query, head_only))
+    .Some((gen, parts[4].clone(), query, head_only, range))
 }
 
 priv fn Relay.handle_client(r: Relay, client: std.os.Fd) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, Sock } {
     let local = local_peer(client)
-    let .Some((gen, tail, query, head_only)) = r.read_route(client, local) else { return }
+    let .Some((gen, tail, query, head_only, range)) = r.read_route(client, local) else { return }
     // Only a valid request can claim the startup grace period. Check the gate after
     // reading so an idle connection cannot outlive the AirPlay session.
     if !r.admits(gen, local) { return }
     if tail == "hls" {
-        answer_hls_proxy(r, client, gen, query, head_only)
+        answer_hls_proxy(r, client, gen, query, range, head_only)
+    } else if tail.starts_with("film.") {
+        answer_film(r, client, gen, range, head_only)
     } else {
         r.answer_ts_route(client, gen, tail, head_only)
     }
@@ -426,32 +466,51 @@ priv fn Relay.answer_ts_route(r: Relay, client: std.os.Fd, gen: u64, tail: str, 
     send_http(client, 404, "text/plain", [], head_only)
 }
 
-priv fn read_request_line(client: std.os.Fd) -> Option<(str, str)> needs { std.sys.Net, std.sys.Clock } {
+/// Method, target and Range of the request on `client`.
+priv fn read_request(client: std.os.Fd) -> Option<(str, str, Option<ByteRange>)> needs { std.sys.Net, std.sys.Clock } {
     let buf = std.bytes.Bytes.with_capacity(1024)
     let tries: u64 = 0
     while tries < 8 {
         if std.os.target() is .Windows && !sends_within(client, 2000) { break }
         let n = (try std.sys.Net.recv_upto(client, mut buf, 4096)).ok() ?? 0
         if n == 0 { break }
-        if (try std.text.from_utf8_slice(buf.view_of())) is .Ok(text) {
-            if text.contains("\r\n\r\n") || text.contains("\n\n") || text.contains("\r\n") {
-                let first = text.lines()[0].trim()
-                let parts = first.split(" ")
-                if parts.len() >= 2 { return .Some((parts[0].clone(), parts[1].clone())) }
-                return .None
-            }
-        }
+        let got = buf.view_of()
+        if std.bytes.find(got, 0, got.len(), b"\r\n\r\n") < got.len() || std.bytes.find(got, 0, got.len(), b"\n\n") < got.len() { break }
         tries += 1
     }
-    .None
+    parse_request(std.text.from_utf8_lossy(buf.view_of()))
+}
+
+priv fn parse_request(text: str) -> Option<(str, str, Option<ByteRange>)> {
+    // Without its line end the target may be cut short.
+    if !text.contains("\n") { return .None }
+    let lines = text.lines()
+    let parts = lines[0].trim().split(" ")
+    if parts.len() < 2 { return .None }
+    let range: Option<ByteRange> = .None
+    for line in lines[1..] {
+        let (name, value) = split_at(line, ":")
+        if bloodtv.core.ascii_lower(name.trim()) == "range" { range = parse_range(value) }
+    }
+    .Some((parts[0].clone(), parts[1].clone(), range))
 }
 
 priv fn send_http(client: std.os.Fd, code: u16, content_type: str, body: [u8], head_only: bool) needs { std.sys.Net } {
+    let _ = try std.sys.Net.send(client, http_head(code, content_type, body.len(), "").view_of())
+    if !head_only && body.len() > 0 {
+        let _ = try std.sys.Net.send(client, body)
+    }
+}
+
+/// Response headers up to the blank line. `extra` is whole header lines.
+priv fn http_head(code: u16, content_type: str, length: u64, extra: str) -> std.bytes.Bytes {
     let reason = match code {
         200 => "OK"
+        206 => "Partial Content"
         400 => "Bad Request"
         404 => "Not Found"
         405 => "Method Not Allowed"
+        416 => "Range Not Satisfiable"
         502 => "Bad Gateway"
         503 => "Service Unavailable"
         _ => "Error"
@@ -464,18 +523,20 @@ priv fn send_http(client: std.os.Fd, code: u16, content_type: str, body: [u8], h
     hdr.push_str("\r\nContent-Type: ")
     hdr.push_str(content_type)
     hdr.push_str("\r\nContent-Length: ")
-    hdr.push_u64(body.len())
-    hdr.push_str("\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n")
-    let _ = try std.sys.Net.send(client, hdr.view_of())
-    if !head_only && body.len() > 0 {
-        let _ = try std.sys.Net.send(client, body)
-    }
+    hdr.push_u64(length)
+    hdr.push_str("\r\n")
+    hdr.push_str(extra)
+    hdr.push_str("Cache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n")
+    hdr
 }
 
-priv fn split_query(target: str) -> (str, str) {
-    match (try target.find("?")) {
-        .Ok(i) => (target[0..i].clone(), target[(i + 1)..].clone())
-        .Err(_) => (target.clone(), "")
+priv fn split_query(target: str) -> (str, str) { split_at(target, "?") }
+
+/// What comes before and after the first `mark`; all of `text` and nothing if it has none.
+priv fn split_at(text: str, mark: str) -> (str, str) {
+    match (try text.find(mark)) {
+        .Ok(i) => (text[0..i].clone(), text[(i + mark.len())..].clone())
+        .Err(_) => (text.clone(), "")
     }
 }
 

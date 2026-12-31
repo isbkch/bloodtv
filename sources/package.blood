@@ -18,6 +18,7 @@ Package {
             "setDelegate:", "setHTTPAdditionalHeaders:", "setHTTPCookieAcceptPolicy:"
             "setHTTPShouldSetCookies:", "setLength:", "setTimeoutIntervalForRequest:"
             "setTimeoutIntervalForResource:", "setURLCache:", "setValue:forHTTPHeaderField:"
+            "valueForHTTPHeaderField:"
             "statusCode", "MIMEType", "unlock", "bloodtv_curl_*"
         ]
         macos: Link { frameworks: ["CFNetwork", "Foundation"] }

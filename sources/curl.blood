@@ -35,7 +35,7 @@ priv fn map_transfer_error(code: u32) -> NetError {
 
 /// The transfer in the platform's C file; macOS has none and never reaches it.
 pub shareable extern service Curl {
-    priv fn open(url: [u8], user_agent: [u8], referrer: [u8], connect_ms: u64, total_ms: u64, stall_s: u64, max_bytes: u64) -> u64 = "bloodtv_curl_open"
+    priv fn open(url: [u8], user_agent: [u8], referrer: [u8], range: [u8], connect_ms: u64, total_ms: u64, stall_s: u64, max_bytes: u64) -> u64 = "bloodtv_curl_open"
     priv fn pump(h: u64, wait_ms: u64) -> u64 = "bloodtv_curl_pump"
     priv fn result(h: u64) -> u64 = "bloodtv_curl_result"
     priv fn status(h: u64) -> u64 = "bloodtv_curl_status"
@@ -52,7 +52,7 @@ priv const PUMP_MS: u64 = 25
 priv fn curl_fetch(url: str, opts: RequestOpts, keep_going: () -> bool) -> FetchReply needs { Curl } fails { NetError } {
     let total_ms = (opts.timeout_secs * 1000.0).to_u64()
     let ua = if opts.user_agent.is_empty() { DEFAULT_USER_AGENT } else { opts.user_agent.clone() }
-    let h = Curl.open(std.bytes.of_str(url), std.bytes.of_str(ua), std.bytes.of_str(opts.referrer), 15_000, total_ms, 0, opts.max_bytes)
+    let h = Curl.open(std.bytes.of_str(url), std.bytes.of_str(ua), std.bytes.of_str(opts.referrer), std.bytes.of_str(opts.range), 15_000, total_ms, 0, opts.max_bytes)
     if h == 0 { fail .Offline }
     defer Curl.close(h)
     while Curl.pump(h, PUMP_MS) == 0 {
@@ -69,6 +69,7 @@ priv fn curl_fetch(url: str, opts: RequestOpts, keep_going: () -> bool) -> Fetch
         status: st.to_u16()
         final_url: info_text(h, 0) ?? url.clone()
         content_type: info_text(h, 1) ?? ""
+        content_range: if st == 206 { info_text(h, 2) ?? "" } else { "" }
         body
     }
 }
@@ -77,7 +78,7 @@ priv fn curl_fetch(url: str, opts: RequestOpts, keep_going: () -> bool) -> Fetch
 /// Stops quietly when `keep_going` or `on_chunk` says so; a stall of 20 s fails as `TimedOut`.
 priv fn curl_stream(url: str, user_agent: str, referrer: str, keep_going: () -> bool, on_chunk: ([u8]) -> bool) needs { Curl } fails { NetError } {
     let ua = if user_agent.is_empty() { DEFAULT_USER_AGENT } else { user_agent.clone() }
-    let h = Curl.open(std.bytes.of_str(url), std.bytes.of_str(ua), std.bytes.of_str(referrer), 20_000, 0, 20, 0)
+    let h = Curl.open(std.bytes.of_str(url), std.bytes.of_str(ua), std.bytes.of_str(referrer), [], 20_000, 0, 20, 0)
     if h == 0 { fail .Offline }
     defer Curl.close(h)
     let checked = false
