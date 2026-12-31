@@ -64,7 +64,7 @@ enum class NavSection {
 }
 
 data class BloodTvUiState(
-    val coreVersion: String = "0.8.3",
+    val coreVersion: String = "0.9.0",
     val channels: List<Channel> = emptyList(),
     val groups: List<GroupCount> = emptyList(),
     val visibleIndices: List<Int> = emptyList(),
@@ -110,7 +110,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     private var importJob: Job? = null
 
     init {
-        val ver = runCatching { NativeCore.version() }.getOrDefault("0.8.3")
+        val ver = runCatching { NativeCore.version() }.getOrDefault("0.9.0")
         val savedFavs = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
         val savedSources = loadSavedSources()
         val savedResumes = loadResumePositions()
@@ -711,7 +711,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "BloodTV/0.8.3 (Android TV)")
+            setRequestProperty("User-Agent", "BloodTV/0.9.0 (Android TV)")
         }
         try {
             val code = conn.responseCode

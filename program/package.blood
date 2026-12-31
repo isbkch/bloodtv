@@ -1,7 +1,7 @@
 /// BloodTV executable entry point.
 Package {
     name: "bloodtv.program"
-    version: "0.8.3"
+    version: "0.9.0"
     entry: "bloodtv.main"
     windows: Windows {
         icon: "assets/BloodTV.ico"
