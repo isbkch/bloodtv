@@ -422,6 +422,36 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
     }
 }
 
+test "a stalled stream reconnects by itself twice, then waits for the user" {
+    let ch = bloodtv.core.Channel { id: "1", name: "One", url: "http://ex/1" }
+    let a = App.with_samples()
+    a.watching = .Some(Watching { channel: ch.clone(), visible_index: 0, play_url: "", route_badge: "" })
+    // Reconnecting replaces `Watching`, as the `PlayChannel` effect does.
+    for used in 1..=2u64 {
+        let .Some(w) = a.watching else { assert false; return }
+        for _ in 0..84u64 { assert !w.wants_reconnect(.Buffering, 1_000) }
+        assert w.wants_reconnect(.Buffering, 1_000) && !w.gave_up()
+        a.watching = .Some(w)
+        assert a.retries_used(ch) == used
+        assert a.retries_used(bloodtv.core.Channel { id: "2", name: "Two", url: "http://ex/2" }) == 0
+        a.watching = .Some(Watching { channel: ch.clone(), visible_index: 0, play_url: "", route_badge: "", auto_retries: used })
+        // The user's own retry starts over.
+        assert a.retries_used(ch) == 0
+    }
+    let .Some(w) = a.watching else { assert false; return }
+    for _ in 0..200u64 { assert !w.wants_reconnect(.Buffering, 1_000) }
+    assert w.gave_up()
+
+    // A moment of video isn't a recovery; half a minute of it is.
+    assert !w.wants_reconnect(.Live, 1_000) && !w.gave_up() && w.auto_retries == 2
+    let _ = w.wants_reconnect(.Buffering, 1_010)
+    let _ = w.wants_reconnect(.Live, 1_020)
+    let _ = w.wants_reconnect(.Live, 1_049)
+    assert w.auto_retries == 2
+    let _ = w.wants_reconnect(.Live, 1_050)
+    assert w.auto_retries == 0
+}
+
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-sqlite-cache-")?

@@ -47,7 +47,12 @@ pub struct Watching {
     pub on_airplay: bool = false
     pub osd_idle_ticks: u64 = 0
     pub buffering_ticks: u64 = 0
+    /// Automatic reconnects since the stream last played steadily or the user picked it.
     pub auto_retries: u64 = 0
+    /// A reconnect is queued, so the next `Watching` carries the count on.
+    pub auto_retrying: bool = false
+    /// When the stream last went live, or 0 while it isn't.
+    pub live_since: i64 = 0
     pub audio_tracks: Vec<str> = []
     pub audio_selected: u64 = 0
     pub sub_tracks: Vec<str> = []
@@ -56,6 +61,43 @@ pub struct Watching {
     pub resume_save_ticks: u64 = 0
     pub position_secs: f64 = 0.0
     pub duration_secs: f64 = 0.0
+}
+
+/// Turns of the loop a stream may stall before the app reconnects.
+priv const STALL_TURNS: u64 = 85
+priv const MAX_AUTO_RETRIES: u64 = 2
+/// Playing this long means the reconnect worked, so a later stall gets its own tries.
+priv const STEADY_SECS: i64 = 30
+
+/// Counts one turn of the loop in `stage`. True when the stream has stalled long enough to reconnect.
+pub fn Watching.wants_reconnect(mut w: Watching, stage: Stage, now_unix: i64) -> bool {
+    if stage != .Live {
+        w.live_since = 0
+    } else if w.live_since == 0 {
+        w.live_since = now_unix
+    } else if now_unix - w.live_since >= STEADY_SECS {
+        w.auto_retries = 0
+    }
+    if stage != .Buffering {
+        w.buffering_ticks = 0
+        return false
+    }
+    w.buffering_ticks += 1
+    if w.buffering_ticks < STALL_TURNS || w.auto_retries >= MAX_AUTO_RETRIES { return false }
+    w.buffering_ticks = 0
+    w.auto_retries += 1
+    w.auto_retrying = true
+    true
+}
+
+/// Still stalled after the last automatic reconnect: now it is up to the user.
+pub fn Watching.gave_up(w: Watching) -> bool {
+    w.auto_retries >= MAX_AUTO_RETRIES && w.buffering_ticks >= STALL_TURNS
+}
+
+/// Automatic reconnects already used for `ch`, which is about to open. None when the user asked for it.
+pub fn App.retries_used(a: App, ch: bloodtv.core.Channel) -> u64 {
+    if a.watching is .Some(w) && w.auto_retrying && w.channel.url == ch.url { w.auto_retries } else { 0 }
 }
 
 @derive(Eq, Show)

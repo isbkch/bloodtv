@@ -767,6 +767,10 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     a.hear(.SelectSeason(1))
     a.hear(.PlayEpisode(0))
     a.hear(.CloseSeries)
+    let stalled = bloodtv.Watching { channel: bloodtv.core.sample_channels()[0].clone(), visible_index: 0, play_url: "", route_badge: "" }
+    let _ = stalled.wants_reconnect(.Buffering, 1_000)
+    let _ = stalled.gave_up()
+    let _ = a.retries_used(stalled.channel)
     let _ = bloodtv.format_duration_mmss(125.0)
     a.hear(.LoadSamplePlaylist)
     let _ = bloodtv.short_label("/")
