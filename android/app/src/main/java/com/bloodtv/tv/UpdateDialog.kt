@@ -44,12 +44,8 @@ internal fun UpdateDialog(
             words(R.string.downloading_update, stage.release.version) to words(R.string.downloading_help)
         is UpdateStage.Failed -> words(R.string.update_failed) to words(stage.why)
     }
-    // The buttons change with the stage, which would leave a remote with nothing in focus
     val main = remember { FocusRequester() }
     val input = LocalInputModeManager.current
-    LaunchedEffect(stage) {
-        if (input.inputMode != InputMode.Touch) main.requestFocus()
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -85,6 +81,11 @@ internal fun UpdateDialog(
                         TvActionButton(words(R.string.check_again), true, focused, onCheck)
                     }
                     else -> TvActionButton(words(R.string.close), false, focused, onDismiss)
+                }
+                // The buttons change with the stage, which would leave a remote with nothing in focus. Asked for in here,
+                // since the dialog's content comes after the screen behind it: any earlier there is no button yet.
+                LaunchedEffect(stage) {
+                    if (input.inputMode != InputMode.Touch) main.requestFocus()
                 }
             }
         },

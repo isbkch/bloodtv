@@ -99,7 +99,8 @@ class Updates(
                     FileProvider.getUriForFile(context, "${context.packageName}.updates", apk),
                     "application/vnd.android.package-archive",
                 )
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // In its own task: Android 9 closes BloodTV's task to replace the app, and the Open button with it.
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
         /** Opens a web page, or null where no app can: many TVs have only a stub that says so. */
         fun page(context: Context, url: String): Intent? {

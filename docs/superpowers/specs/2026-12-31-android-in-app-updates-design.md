@@ -13,6 +13,7 @@ have a release key (ADR 0024), so Android accepts one over another. This is the 
   have a higher version code than the installed one. A checked download is kept and used again until it is installed.
 - **Installs.** Opens Android's installer if the dialog is still open. Otherwise it waits for Install Update again.
   Android compares the signing keys, asks the user to confirm, and the first time to allow installs from BloodTV.
+  The installer runs in its own task. In BloodTV's, Android 9 closes it with the app and the Open button never shows.
 - **Other builds.** A build without the release key (`-dev.apk`, debug) shows no update row and never asks GitHub.
 
 ## Approaches
@@ -31,6 +32,7 @@ version comparison. Downloading, checking the APK and opening the installer are 
 - v0.9.0 and older have no updater: the first release with one has to be sideloaded.
 - Many TVs have no browser, so "What's New" shows only where an app can open the page.
 - Android may close BloodTV when the user allows installs. The kept download makes the second try quick.
+- A device can lack the screen for allowing installs. The dialog then says so, since the installer closes in silence.
 
 ## Not included
 

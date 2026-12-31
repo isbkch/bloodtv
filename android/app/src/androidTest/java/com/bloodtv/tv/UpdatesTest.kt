@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -44,6 +45,8 @@ class UpdatesTest {
 
     @Before
     fun startEmpty() {
+        // As with a remote. Touch, which an emulator may start in, moves no focus.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         prefs.edit().clear().commit()
         folder.deleteRecursively()
         server.files["/get/tv.apk"] = apk to apk.size
@@ -151,6 +154,7 @@ class UpdatesTest {
         compose.onNodeWithText(app.words(R.string.check_for_updates)).performClick()
         vm.waitFor("the reason") { it.update == UpdateStage.Failed(UiText.of(R.string.github_unreachable)) }
         compose.onNodeWithText(app.words(R.string.github_unreachable)).assertIsDisplayed()
+        compose.onNodeWithText(app.words(R.string.check_again)).assertIsFocused()
 
         offer()
         server.pages["/busy"] = server.pages.getValue("/latest")
@@ -223,7 +227,7 @@ class UpdatesTest {
         compose.onNodeWithText(app.words(R.string.update_to, version)).performClick()
         compose.onNodeWithText(app.words(R.string.update_available, version)).assertIsDisplayed()
         compose.onNodeWithText(app.words(R.string.update_keeps_data, "0.0.1")).assertIsDisplayed()
-        compose.onNodeWithText(app.words(R.string.install_update)).assertIsDisplayed()
+        compose.onNodeWithText(app.words(R.string.install_update)).assertIsDisplayed().assertIsFocused()
         compose.onNodeWithText(app.words(R.string.not_now)).performClick()
         assertTrue(compose.onAllNodesWithText(app.words(R.string.install_update)).fetchSemanticsNodes().isEmpty())
         assertFalse(vm.state.value.showUpdateDialog)

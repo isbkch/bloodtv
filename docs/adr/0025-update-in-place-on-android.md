@@ -21,7 +21,7 @@ Accepted
 ## Consequences
 
 - Android compares the signing keys, so BloodTV doesn't check the signature itself.
-- The user confirms every update, and allows installs from BloodTV the first time.
+- The user confirms every update, and allows installs from BloodTV the first time. Where the device has no screen for that, the dialog says so.
 - Builds without the release key offer no updates: no release would install over them.
 - v0.9.0 and older have no updater, so their users sideload once more.
 - The app contacts GitHub at launch unless the user turns that off.

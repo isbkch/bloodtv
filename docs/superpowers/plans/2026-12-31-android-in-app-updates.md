@@ -34,7 +34,7 @@ Files: `core/update.blood`, `core/core_tests.blood`, `core_ffi/ffi.blood`, `core
   Export `bloodtv_android_release_json(raw, current, out_len)`.
 - `NativeCore.androidRelease(raw: ByteArray, current: String): ReleaseCheck?` with
   `Release(version, pageUrl, downloadUrl, sha256)` and `ReleaseCheck(newer, release)`.
-- [ ] Tests first: the same JSON gives the Mac zip or the APK by suffix; a `-dev.apk` alone gives no download.
+- [x] Tests first: the same JSON gives the Mac zip or the APK by suffix; a `-dev.apk` alone gives no download.
 
 ### Task 2: download and checks
 
@@ -45,7 +45,7 @@ test `UpdatesTest.kt` (emulator).
   `download(release: Release): File` (throws `UiException`), `clear()`, `installer(apk: File): Intent`.
 - Files go to `cacheDir/updates/`, written under a temporary name and renamed once checked.
 - Manifest: `REQUEST_INSTALL_PACKAGES`, and a `FileProvider` for that folder only.
-- [ ] Tests first, with the installed app's own APK served by `StreamServer`: a wrong checksum, another address, a wrong
+- [x] Tests first, with the installed app's own APK served by `StreamServer`: a wrong checksum, another address, a wrong
   version, a version that isn't newer, and a second call that fetches nothing.
 
 ### Task 3: stage, menu row and dialog
@@ -55,7 +55,7 @@ Files: `BloodTvViewModel.kt`, `MainActivity.kt`, `UpdateDialog.kt`, four `string
 - `sealed interface UpdateStage { Idle; Checking; UpToDate; Available(release); Downloading(release); Failed(text) }`.
   State: `updates: UpdateStage`, `canUpdate`, `autoUpdateCheck`, `showUpdateDialog`, `installerFor: File?`.
 - `installerFor` is set only while the dialog is open. The dialog opens the installer and clears it.
-- [ ] Tests first: a failed check at launch stays Idle; the row and dialog per stage; closing the dialog holds the
+- [x] Tests first: a failed check at launch stays Idle; the row and dialog per stage; closing the dialog holds the
   installer back; the Arabic dialog.
 
 ### Task 4: finish
