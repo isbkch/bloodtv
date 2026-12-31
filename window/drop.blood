@@ -1,0 +1,111 @@
+/// Files dropped on a window. macOS: an empty view under Blood's UiMetalView that accepts files. macOS looks for a drop
+/// target apart from the mouse, so clicks still reach the interface. Windows: `WM_DROPFILES`, in `win_shim.c`.
+/// Linux: nothing, because Blood's window host turns drops away.
+namespace bloodtv.window
+
+@target(os: "macos")
+pub shareable extern service DropHost {
+    @objc_class("NSURL") priv fn c_url() -> mackit.base.Ref
+    @objc("registerForDraggedTypes:") priv fn take_types(view: mackit.base.Ref, types: mackit.base.Ref)
+    @objc("draggingPasteboard") priv fn pasteboard(sender: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("readObjectsForClasses:options:") priv fn read(board: mackit.base.Ref, classes: mackit.base.Ref, options: Option<mackit.base.Ref>) -> Option<mackit.base.Ref>
+    @objc("isFileURL") priv fn is_file(url: mackit.base.Ref) -> u8
+    @objc("path") priv fn path(url: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @c_symbol("bloodtv_drop_entered") priv fn on_enter() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> u64>
+    @c_symbol("bloodtv_drop_done") priv fn on_drop() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> u8>
+}
+
+/// `NSDragOperationCopy`
+priv const COPY: u64 = 1
+
+@target(os: "macos")
+@c_fn("bloodtv_drop_entered")
+pub fn on_drop_entered(_me: Option<mackit.base.Ref>, _sel: Option<mackit.base.Ref>, _sender: Option<mackit.base.Ref>) -> u64 { COPY }
+
+/// Keeps the dropped files' paths in the view's own memory, as a list that `DropZone.poll` takes.
+@target(os: "macos")
+@c_fn("bloodtv_drop_done")
+pub fn on_drop_done(
+    me: Option<mackit.base.Ref>,
+    _sel: Option<mackit.base.Ref>,
+    sender: Option<mackit.base.Ref>,
+) -> u8 needs { DropHost, mackit.base.Cf, mackit.base.Runtime } {
+    let (.Some(view), .Some(drag)) = (me, sender) else { return 0 }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(board) = DropHost.pasteboard(drag) else { return 0 }
+    let classes = mackit.base.list()
+    classes.add(DropHost.c_url())
+    let .Some(urls) = DropHost.read(board, classes, .None) else { return 0 }
+    let mem = mackit.base.Runtime.memory(view)
+    let kept = match mackit.base.ref_if(mem.number()) {
+        .Some(waiting) => waiting
+        .None => mackit.base.Cf.retain(mackit.base.list())
+    }
+    mem.set_number(kept.address())
+    let taken: u8 = 0
+    for i in 0..urls.count() {
+        let url = urls.at(i)
+        if DropHost.is_file(url) == 0 { continue }
+        if DropHost.path(url) is .Some(path) {
+            kept.add(path)
+            taken = 1
+        }
+    }
+    taken
+}
+
+@derive(Copy)
+pub struct DropZone {
+    /// macOS: the view. Windows: unused.
+    priv view: mackit.base.Ref
+}
+
+/// Lets files be dropped on window `host`; `.None` where that isn't possible.
+pub fn DropZone.open(host: u64) -> Option<DropZone> needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers, DropHost, WinShell } {
+    if std.os.target() is .Windows {
+        let hwnd = video_window(host)
+        if hwnd == 0 { return .None }
+        WinShell.accept_drops(hwnd)
+        return .Some(DropZone { view: mackit.base.ref_at(1) })
+    }
+    if !(std.os.target() is .MacOs) { return .None }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let win = AppKit.window_of(host)?
+    let root = Layers.content_view(win)?
+    let metal_view = find_metal_view(root)?
+    let cls = mackit.base.class(c"BloodTvDropView", Layers.c_view()) { made =>
+        made.answer(c"draggingEntered:", c"Q@:@", DropHost.on_enter())
+        made.answer(c"performDragOperation:", c"B@:@", DropHost.on_drop())
+    }
+    let view = Layers.init_frame(cls.object(8), AppKit.bounds(root))
+    Layers.set_resize(view, RESIZE_BOTH)
+    let types = mackit.base.list()
+    types.add(mackit.base.pooled("public.file-url"))
+    DropHost.take_types(view, types)
+    Layers.add_subview(root, view, BELOW, .Some(metal_view))
+    .Some(DropZone { view })
+}
+
+/// The paths dropped since the last call, in order.
+pub fn DropZone.poll(z: DropZone) -> Vec<str> needs { mackit.base.Cf, mackit.base.Runtime, WinShell } {
+    if std.os.target() is .Windows { return windows_dropped() }
+    let out: Vec<str> = []
+    if !(std.os.target() is .MacOs) { return out }
+    let mem = mackit.base.Runtime.memory(z.view)
+    let .Some(kept) = mackit.base.ref_if(mem.number()) else { return out }
+    mem.set_number(0)
+    for i in 0..kept.count() {
+        if kept.at(i).text() is .Some(path) { out.push(path) }
+    }
+    mackit.base.Cf.release(kept)
+    out
+}
+
+pub fn DropZone.close(z: DropZone) needs { mackit.base.Cf, mackit.base.Runtime, Layers, WinShell } {
+    if !(std.os.target() is .MacOs) { return }
+    let _ = z.poll()
+    Layers.remove(z.view)
+    mackit.base.Cf.release(z.view)
+}

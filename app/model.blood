@@ -153,6 +153,8 @@ pub enum Effect {
     OpenFilePanel
     LoadUrl(str, str)
     LoadFile(str, str)
+    /// Reads playlist files, adds the good ones and shows the last
+    AddFiles(Vec<str>)
     LoadXtream(str, bloodtv.core.XtreamConfig)
     LoadSeriesInfo(bloodtv.core.XtreamConfig, str)
     LoadPlaylistCached(bloodtv.core.PlaylistSource)
@@ -196,6 +198,8 @@ pub enum Msg {
     ToggleFloat
     ToggleFullscreen
     OpenFile
+    /// Files dropped on the window, of any type
+    DropFiles(Vec<str>)
     OpenUrlDialog
     CloseUrlDialog
     SetDialogXtream(bool)
@@ -772,6 +776,10 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         .OpenFile => {
             a.pending.push(.OpenFilePanel)
         }
+        .DropFiles(paths) => {
+            let files = paths.filter { p => is_playlist_file(p) }
+            if files.is_empty() { a.tell(.OnlyPlaylistFiles) } else { a.pending.push(.AddFiles(files)) }
+        }
         .OpenUrlDialog => {
             a.close_dialogs()
             a.url_dialog_open = true
@@ -1038,6 +1046,12 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.notice = ""
         }
     }
+}
+
+/// Whether a file's name says it is a playlist.
+pub fn is_playlist_file(path: str) -> bool {
+    let name = path.lower()
+    name.ends_with(".m3u") || name.ends_with(".m3u8")
 }
 
 pub fn short_label(loc: str) -> str {

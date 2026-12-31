@@ -9,6 +9,8 @@ pub shareable extern service WinShell {
     priv fn open(target: [u8]) -> u32 = "bloodtv_win_open"
     priv fn hide_cursor() = "bloodtv_win_hide_cursor"
     priv fn settle_float(over: u64, hwnd: u64) = "bloodtv_win_settle_float"
+    priv fn accept_drops(hwnd: u64) = "bloodtv_win_accept_drops"
+    priv fn dropped(mut dst: [u8]) -> u64 = "bloodtv_win_dropped"
     priv fn hwnd_of(host: u64) -> u64 = "blood_win_hwnd_for_host"
     priv fn toggle_fullscreen(host: u64) -> u64 = "blood_ui_toggle_fullscreen"
 }
@@ -33,6 +35,22 @@ priv fn windows_languages() -> Vec<str> needs { WinShell } {
     let buf: Vec<u8> = Vec.filled(1024, 0u8)
     let n = WinShell.languages(mut buf)
     split_languages(filled_text(buf, n) ?? "")
+}
+
+/// The files dropped on the window since the last call.
+priv fn windows_dropped() -> Vec<str> needs { WinShell } {
+    if !(std.os.target() is .Windows) { return [] }
+    let buf: Vec<u8> = []
+    let n = WinShell.dropped(mut buf)
+    if n == 0 { return [] }
+    buf = Vec.filled(n, 0u8)
+    let got = WinShell.dropped(mut buf)
+    split_paths(filled_text(buf, got) ?? "")
+}
+
+/// The paths in a list with one on each line.
+pub fn split_paths(list: str) -> Vec<str> {
+    list.split("\n").filter { path => !path.is_empty() }
 }
 
 /// The codes in `ar-EG;en-US`, in order.

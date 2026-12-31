@@ -61,6 +61,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
   - Raw `.ts` and extensionless IPTV live endpoints stream through the **live MPEG-TS → HLS segmenter** (`TS -> HLS Relay`).
 - **Single-connection friendly channel zapping:** Switching channels bumps an atomic generation counter that cancels the previous upstream `NSURLSession` stream immediately, preventing HTTP 403/509 kicks on single-connection IPTV accounts.
 - **Real-world M3U / M3U8 support:** Handles `#EXTINF` attributes (`tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, including commas inside quoted values), `#EXTGRP`, `#EXTVLCOPT:http-user-agent` / `http-referrer`, and Kodi-style `url|User-Agent=...&Referer=...` pipe options — from both local files (native `NSOpenPanel`) and remote URLs.
+- **Drop files to add them:** On macOS and Windows, drop one or more `.m3u` or `.m3u8` files on the window. BloodTV adds them all and shows the last one.
 - **Groups in the side menu:** On the desktop apps, Live TV, Movies and Series open in place to show every group your provider sends.
 - **Instant fuzzy search & keyboard control:** Built-in fuzzy ranking (`pkg/fuzzy`), group filters, persistent favorites and recents, and full keyboard navigation.
 - **Private by default:** Ephemeral `NSURLSession` (no cookies, no disk cache) and zero telemetry. The relay listens on the Mac’s network interfaces, but serves other devices only during AirPlay with a token specific to the current channel. Use a trusted LAN: relayed media travels over HTTP, even though the proxy hides provider URLs. The macOS and Android TV apps ask GitHub for the latest release at launch; turn that off in the update dialog (`Cmd+U`, or **Check for Updates** in the side menu on a TV).
@@ -148,7 +149,7 @@ tar -xzf BloodTV-0.9.0-linux-x86_64.tar.gz
 ./BloodTV/bloodtv
 ```
 
-On Linux the guide, search, EPG and TV Guide are drawn by BloodTV; channels play in one long-lived **mpv** window with hardware decoding (`--hwdec=auto-safe`). Changing channel sends `loadfile` to the running mpv over its JSON IPC socket, so zapping starts no new process and opens no second upstream connection. mpv plays raw MPEG-TS, HLS and header-protected streams directly, so the localhost relay stays out of the playback path. Not on Linux yet: BloodTV's own OSD over the video, the floating PiP window (`P` keeps mpv's window on top instead), media keys, and in-app updates (update through your package). The relay itself listens on localhost only. File dialogs need `zenity` or `kdialog`. Library, cache and logos live in `$XDG_DATA_HOME/BloodTV` (default `~/.local/share/BloodTV`). Use `Ctrl` wherever this README says `Cmd`.
+On Linux the guide, search, EPG and TV Guide are drawn by BloodTV; channels play in one long-lived **mpv** window with hardware decoding (`--hwdec=auto-safe`). Changing channel sends `loadfile` to the running mpv over its JSON IPC socket, so zapping starts no new process and opens no second upstream connection. mpv plays raw MPEG-TS, HLS and header-protected streams directly, so the localhost relay stays out of the playback path. Not on Linux yet: BloodTV's own OSD over the video, the floating PiP window (`P` keeps mpv's window on top instead), media keys, dropping playlist files on the window, and in-app updates (update through your package). The relay itself listens on localhost only. File dialogs need `zenity` or `kdialog`. Library, cache and logos live in `$XDG_DATA_HOME/BloodTV` (default `~/.local/share/BloodTV`). Use `Ctrl` wherever this README says `Cmd`.
 
 ### Android TV (64-bit `arm64-v8a`, Android 9+ / API 28+)
 
@@ -325,7 +326,7 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 - [x] **Android TV in-player Quick Channel Zap mini-guide** and emulator/device UI tests
 - [x] **Android TV local `.m3u` import** from USB or storage
 - [x] **macOS AirPlay (`AVRoutePickerView`)**
-- [ ] Drag-and-drop `.m3u` window support
+- [x] **Drag-and-drop `.m3u` / `.m3u8` files** onto the window on macOS and Windows (Linux needs drop support in Blood first)
 
 #### `v1.0.0` — Production Release
 - [x] **Apple Developer ID signing & notarization** (removes the `xattr -cr` Gatekeeper step on macOS)

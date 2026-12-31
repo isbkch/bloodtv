@@ -30,7 +30,7 @@ Files: `app/model.blood`, `app/run.blood`, `app/text.blood`, `app/app_tests.bloo
 - `Msg.DropFiles(Vec<str>)` pushes `Effect.AddFiles(Vec<str>)` with the playlists, or says `Text.OnlyPlaylistFiles`.
 - `.AddFiles` adds each readable file with channels, shows the last, and says `CannotReadPlaylist(path)` or
   `Text.NoChannelsInFile(name)` for the first one left out. `.OpenFilePanel` pushes `.AddFiles([path])`.
-- [ ] Tests first: which names count; the messages; a headless run that adds two files, one twice, one empty and one
+- [x] Tests first: which names count; the messages; a headless run that adds two files, one twice, one empty and one
   missing, starting from the test streams.
 
 ### Task 2: macOS
@@ -40,7 +40,7 @@ Files: `window/drop.blood`, `window/package.blood`, `window/window_tests.blood`,
 - `DropZone.open(host: u64) -> Option<DropZone>`, `DropZone.poll(z) -> Vec<str>`, `DropZone.close(z)`.
 - Class `BloodTvDropView`, registered for `public.file-url`, below `UiMetalView`. `performDragOperation:` keeps the
   file URLs in the view's own memory until `poll`.
-- [ ] Tests first: a drop with a stand-in sender and a private pasteboard gives its paths once, in order; two drops
+- [x] Tests first: a drop with a stand-in sender and a private pasteboard gives its paths once, in order; two drops
   before a poll give both; the view is under the interface and `close` removes it.
 
 ### Task 3: Windows
@@ -49,7 +49,7 @@ Files: `window/win_shim.c`, `window/windows.blood`, `window/drop.blood`, `window
 
 - `bloodtv_win_accept_drops(hwnd: u64)` and `bloodtv_win_dropped(dst, cap) -> u64`: paths as UTF-8, one per line, since
   a Windows name can't hold a line break.
-- [ ] A test posts a real `WM_DROPFILES` to a hidden window. It runs in CI.
+- [x] A test posts a real `WM_DROPFILES` to a hidden window. It runs in CI.
 
 ### Task 4: finish
 

@@ -11,19 +11,22 @@ Package {
     ffi: Ffi {
         symbols: [
             "AVPlayer", "AVPlayerLayer", "AVRoutePickerView", "CGColor", "MPNowPlayingInfoCenter", "MPRemoteCommandCenter"
-            "NSApplication", "NSColor", "NSCursor", "NSLocale", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSSavePanel", "NSView"
+            "NSApplication", "NSColor", "NSCursor", "NSLocale", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSSavePanel", "NSURL", "NSView"
             "URL", "action", "addItem:", "addSubview:positioned:relativeTo:", "addTarget:action:", "alloc", "blackColor"
-            "blood_mac_nswindow", "bloodtv_media_*", "bloodtv_menu_*", "bounds", "center", "contentView", "count", "defaultCenter", "frame"
+            "blood_mac_nswindow", "bloodtv_drop_*", "bloodtv_media_*", "bloodtv_menu_*", "bounds", "center", "contentView", "count", "defaultCenter", "draggingPasteboard", "frame"
             "initWithFrame:", "initWithTitle:", "initWithTitle:action:keyEquivalent:", "insertItem:atIndex:"
-            "isHidden", "isKindOfClass:", "isReadyForDisplay", "itemAtIndex:", "mainMenu", "nextTrackCommand", "numberOfItems", "objectAtIndex:"
+            "isFileURL", "isHidden", "isKindOfClass:", "isReadyForDisplay", "itemAtIndex:", "mainMenu", "nextTrackCommand", "numberOfItems", "objectAtIndex:"
             "openPanel", "path", "pauseCommand", "playCommand", "player", "playerLayerWithPlayer:", "playerWithPlayerItem:", "preferredLanguages"
-            "previousTrackCommand", "removeFromSuperview", "removeTarget:", "runModal", "savePanel", "separatorItem"
+            "previousTrackCommand", "readObjectsForClasses:options:", "registerForDraggedTypes:", "removeFromSuperview", "removeTarget:", "runModal", "savePanel", "separatorItem"
             "setAction:", "setAutoresizingMask:", "setBackgroundColor:", "setEnabled:", "setFrame:", "setHidden:", "setHiddenUntilMouseMoves:"
             "setLayer:", "setMainMenu:", "setMessage:", "setNameFieldStringValue:", "setNowPlayingInfo:"
             "setPlaybackState:", "setPlayer:", "setPrompt:", "setStyleMask:", "setSubmenu:", "setTarget:", "setTitle:"
             "setWantsLayer:", "sharedApplication", "sharedCommandCenter", "styleMask", "submenu", "subviews", "superview", "title"
             "toggleFullScreen:", "togglePlayPauseCommand", "blood_linux_toggle_fullscreen"
             "blood_ui_toggle_fullscreen", "blood_win_hwnd_for_host", "bloodtv_win_*"
+            // Only in the tests of dropped files
+            "CreateWindowExA", "DestroyWindow", "GlobalAlloc", "NSPasteboard", "SendMessageW", "bloodtv_test_*", "memcpy"
+            "pasteboardWithUniqueName", "releaseGlobally", "writeObjects:"
         ]
         macos: Link { frameworks: ["AppKit", "AVFoundation", "AVKit", "MediaPlayer", "QuartzCore"] }
         windows: Link { c_sources: ["win_shim.c"], libs: ["comdlg32", "ole32", "shell32", "user32"] }

@@ -11,7 +11,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell,
         bloodtv.window.AppMenuHost,
         bloodtv.window.Layers,
-        bloodtv.window.Panels,
+        bloodtv.window.Panels, bloodtv.window.DropHost,
         bloodtv.window.MediaDeck,
         mackit.base.Cf,
         mackit.base.Runtime,
@@ -564,6 +564,7 @@ priv fn run_windows_suite() needs { bloodtv.player.Mf, bloodtv.window.WinShell }
     let _ = bloodtv.player.shim_text([255u8], 1)
     let _ = bloodtv.window.filled_text([65u8, 0u8], 1)
     let _ = bloodtv.window.split_languages("ar-EG;en-US")
+    let _ = bloodtv.window.split_paths("C:\\a.m3u\n")
     let _ = bloodtv.window.windows_open("")
     let _ = bloodtv.window.video_window(0)
     bloodtv.window.settle_float(0, 0)
@@ -622,7 +623,7 @@ priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
     }
 }
 
-priv fn run_window_suite() needs { std.sys.Env, ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+priv fn run_window_suite() needs { bloodtv.window.DropHost, std.sys.Env, ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
     assert !bloodtv.window.is_fullscreen(0)
     bloodtv.window.toggle_fullscreen(0)
     bloodtv.window.configure_about_window(0)
@@ -667,6 +668,10 @@ priv fn run_window_suite() needs { std.sys.Env, ui.WindowHost, bloodtv.player.Av
                 picker.set_visible(false)
                 picker.set_visible(true)
                 picker.close()
+            }
+            if bloodtv.window.DropZone.open(host) is .Some(zone) {
+                let _ = zone.poll()
+                zone.close()
             }
             if bloodtv.window.Plane.open(host, p.raw()) is .Some(plane) {
                 let _ = plane.is_ready()
@@ -720,6 +725,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     a.hear(.ToggleFullscreen)
     a.hear(.StopWatching)
     a.hear(.OpenFile)
+    a.hear(.DropFiles(["/tmp/a.jpg"]))
     a.hear(.OpenUrlDialog)
     a.hear(.SubmitUrlDialog)
     a.hear(.CloseUrlDialog)
@@ -833,6 +839,8 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = try std.sys.Fs.make_dir_all(cov_support)
     let m3u_file = std.path.join(cov_support, "test.m3u")
     let _ = try std.sys.write_text(m3u_file, "#EXTM3U\n#EXTINF:-1 group-title=\"Test\",Loop\nhttp://127.0.0.1:9/live.m3u8\n")
+    let empty_file = std.path.join(cov_support, "empty.m3u")
+    let _ = try std.sys.write_text(empty_file, "")
     let script: Vec<bloodtv.Msg> = [
         .LoadSamplePlaylist
         .OpenSyncDialog
@@ -850,6 +858,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
         .OpenUrlDialog
         .SetUrlInput("ftp://bad-url")
         .SubmitUrlDialog
+        .DropFiles([m3u_file.clone(), std.path.join(cov_support, "missing.m3u"), empty_file])
         .Tick
         .Tick
     ]

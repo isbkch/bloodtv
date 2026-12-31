@@ -96,6 +96,57 @@ uint32_t bloodtv_win_open(const uint8_t *target, uint64_t len) {
 // Hides the pointer; Windows shows it again by itself on the next mouse move.
 void bloodtv_win_hide_cursor(void) { SetCursor(NULL); }
 
+// --- Files dropped on the window ------------------------------------------------------------------
+
+static WNDPROC proc_before_drops;
+static uint8_t *dropped; // UTF-8 paths, each followed by a line break, which no Windows path can hold
+static uint64_t dropped_len;
+
+static void keep_path(const wchar_t *path) {
+    uint64_t n = put(path, NULL, 0);
+    uint8_t *more = n ? (uint8_t *)realloc(dropped, (size_t)(dropped_len + n + 1)) : NULL;
+    if (!more) return;
+    dropped = more;
+    put(path, dropped + dropped_len, n);
+    dropped_len += n;
+    dropped[dropped_len++] = '\n';
+}
+
+static LRESULT CALLBACK drop_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg != WM_DROPFILES) return CallWindowProcW(proc_before_drops, w, msg, wp, lp);
+    HDROP drop = (HDROP)wp;
+    UINT count = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
+    for (UINT i = 0; i < count; i++) {
+        UINT chars = DragQueryFileW(drop, i, NULL, 0);
+        wchar_t *path = (wchar_t *)calloc((size_t)chars + 1, sizeof *path);
+        if (path && DragQueryFileW(drop, i, path, chars + 1)) keep_path(path);
+        free(path);
+    }
+    DragFinish(drop);
+    return 0;
+}
+
+// Lets files be dropped on window `hwnd`: one window, the main one.
+void bloodtv_win_accept_drops(uint64_t hwnd) {
+    HWND w = (HWND)(uintptr_t)hwnd;
+    WNDPROC proc = (WNDPROC)GetWindowLongPtrW(w, GWLP_WNDPROC);
+    if (!proc || proc == drop_proc) return;
+    proc_before_drops = proc;
+    SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)drop_proc);
+    DragAcceptFiles(w, TRUE);
+}
+
+// The paths dropped so far, one on each line. Returns their length; once they fit in dst they are forgotten.
+uint64_t bloodtv_win_dropped(uint8_t *dst, uint64_t cap) {
+    uint64_t n = dropped_len;
+    if (n == 0 || cap < n) return n;
+    memcpy(dst, dropped, (size_t)n);
+    free(dropped);
+    dropped = NULL;
+    dropped_len = 0;
+    return n;
+}
+
 // --- The floating window -------------------------------------------------------------------------
 
 #define FLOAT_GAP 16      // from the edges of the screen

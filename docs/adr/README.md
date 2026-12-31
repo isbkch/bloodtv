@@ -35,3 +35,4 @@ the code and commit history at `f5ffc3e`.
 | [0023](0023-copy-local-playlists-on-android.md) | Import local playlists on Android with the system picker, and keep a copy | 2026-12-31 |
 | [0024](0024-sign-android-releases-with-a-release-key.md) | Sign Android releases with a release key that the debug key approved | 2026-12-31 |
 | [0025](0025-update-in-place-on-android.md) | Update in place on Android TV through Android's installer | 2026-12-31 |
+| [0026](0026-take-dropped-files-with-a-hook-on-each-system.md) | Take dropped files with a small hook on each system | 2026-12-31 |

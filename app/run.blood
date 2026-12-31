@@ -2,7 +2,7 @@
 /// macOS media keys, floating video, stall auto-recovery, and headless `look` renderer.
 namespace bloodtv
 
-pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
+pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.DropHost, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
 
 priv enum FetchJob {
     M3uUrl(str, str, str)
@@ -39,6 +39,7 @@ priv struct Screen {
     media_keys: Option<bloodtv.window.MediaKeys> = .None
     app_menu: Option<bloodtv.window.AppMenu> = .None
     menu_lang: Option<Lang> = .None
+    drops: Option<bloodtv.window.DropZone> = .None
     about_configured: bool = false
     last_now_playing: str = ""
 }
@@ -552,6 +553,9 @@ priv fn window_loop(
         if !headless && screen.app_menu is .None && r.window_handle(.Main) != 0 {
             screen.app_menu = .Some(bloodtv.window.AppMenu.install())
         }
+        if !headless && screen.drops is .None && r.window_handle(.Main) != 0 {
+            screen.drops = bloodtv.window.DropZone.open(r.window_handle(.Main))
+        }
         if screen.app_menu is .Some(am) && screen.menu_lang != .Some(a.lang()) {
             screen.menu_lang = .Some(a.lang())
             am.retitle(menu_titles(a.lang()))
@@ -583,6 +587,15 @@ priv fn window_loop(
                     .About => a.hear(.OpenAbout)
                     .CheckUpdates => a.hear(.OpenUpdateDialog)
                 }
+            }
+        }
+
+        // Files dropped on the window
+        if screen.drops is .Some(zone) {
+            let paths = zone.poll()
+            if !paths.is_empty() {
+                changed = true
+                a.hear(.DropFiles(paths))
             }
         }
 
@@ -801,13 +814,10 @@ priv fn window_loop(
                         continue
                     }
                     if bloodtv.window.ask_playlist_file(a.t(.ChoosePlaylist), a.t(.OpenPlaylist)) is .Some(path) {
-                        let label = short_label(path)
-                        let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: path.clone(), is_file: true })
-                        a.loading_playlist = true
-                        a.pending.push(.LoadFile(label, path))
-                        a.pending.push(.SaveLibrary)
+                        a.pending.push(.AddFiles([path]))
                     }
                 }
+                .AddFiles(paths) => add_files(mut a, cache_path, paths)
                 .LoadFile(title, path) => {
                     let key = playlist_cache_key_parts(path, "", false)
                     if !a.takes_load(key) { continue }
@@ -1204,6 +1214,46 @@ priv fn shows_picture(screen: Screen) -> bool {
     screen.plane is .Some(_) || screen.video_hwnd != 0
 }
 
+/// Adds the playlist files that can be read and hold channels, and shows the last one. The notice names the first that was left out.
+priv fn add_files(mut a: App, cache_path: str, paths: [str]) needs { std.sys.Fs } {
+    let left_out: Option<Text> = .None
+    let last: Option<(str, str, Vec<bloodtv.core.Channel>, Option<str>)> = .None
+    for path in paths {
+        let read: Option<str> = try std.sys.Fs.read_text(path)
+        let .Some(text) = read else {
+            if left_out is .None { left_out = .Some(.CannotReadPlaylist(path.clone())) }
+            continue
+        }
+        let chs = bloodtv.core.parse_m3u(text)
+        if chs.is_empty() {
+            if left_out is .None { left_out = .Some(.NoChannelsInFile(short_label(path))) }
+            continue
+        }
+        // One that is already there keeps the name the user gave it.
+        let name = short_label(path)
+        for p in a.library.playlists {
+            if p.location == path && p.username.is_empty() { name = p.name.clone() }
+        }
+        let key = playlist_cache_key_parts(path, "", false)
+        let epg_u = bloodtv.core.parse_m3u_epg_url(text)
+        let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: name.clone(), location: path.clone(), is_file: true })
+        let _ = save_playlist_cache(cache_path, key, name, chs.view_of(), epg_u ?? "", a.now_unix)
+        last = .Some((key, name, move chs, epg_u))
+    }
+    if move last is .Some((key, name, chs, epg_u)) {
+        let count = chs.len()
+        a.url_dialog_open = false
+        a.show_playlist(key, name, move chs, [])
+        a.tell(.LoadedFromFile(count))
+        a.pending.push(.SaveLibrary)
+        if epg_u is .Some(eu) && a.library.epg_url.is_empty() {
+            a.loading_epg = true
+            a.pending.push(.LoadEpg(eu))
+        }
+    }
+    if left_out is .Some(why) { a.tell(why) }
+}
+
 /// The name of a live MPEG-TS picture codec that Media Foundation drops from an HLS stream.
 pub fn live_codec_unsupported(stream_type: Option<u8>) -> Option<str> {
     match stream_type {
@@ -1325,7 +1375,7 @@ priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs 
     relay.stop_stream()
 }
 
-priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, std.sys.Net, std.sys.Clock } {
+priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.Layers, bloodtv.window.MediaDeck, bloodtv.window.WinShell, mackit.base.Cf, mackit.base.Runtime, std.sys.Net, std.sys.Clock } {
     if !screen.player.is_empty() { screen.player[0].quit() }
     close_player_only(mut screen, relay)
     if screen.media_keys is .Some(mk) {
@@ -1335,6 +1385,10 @@ priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { blo
     if screen.app_menu is .Some(am) {
         am.close()
         screen.app_menu = .None
+    }
+    if screen.drops is .Some(zone) {
+        zone.close()
+        screen.drops = .None
     }
 }
 
