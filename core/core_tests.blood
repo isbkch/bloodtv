@@ -246,6 +246,37 @@ test "MPEG-TS segmenter syncs, extracts PAT/PMT/video PID, cuts on RAI & NAL key
     assert m3u8.contains("seg-4.ts")
 }
 
+test "a radio channel is cut by its sound's clock" {
+    // AAC on 0x0101 next to a subtitle track, and no picture.
+    let pmt = make_pmt_with_codec(0x1000, 0x0102, 0x06)
+    let .Some(info) = parse_ts_packet(pmt.view_of()) else { assert false; return }
+    assert parse_pmt_audio_only_pid(pmt.view_of(), info) == .Some(0x0101)
+    let tv = make_pmt_with_codec(0x1000, 0x0100, STREAM_TYPE_H264)
+    assert parse_pmt_audio_only_pid(tv.view_of(), info) is .None
+    // A list that goes on in the next packet may still name a video.
+    let long = pmt.clone()
+    long[7] = 200
+    assert parse_pmt_audio_only_pid(long.view_of(), info) is .None
+
+    // DVB sends AC-3 as private data with a descriptor.
+    assert is_audio_stream(0x06, [0x6A, 0x01, 0x00])
+    assert is_audio_stream(0x06, [0x0A, 0x04, 0x65, 0x6E, 0x67, 0x00, 0x7A, 0x00])
+    assert !is_audio_stream(0x06, [0x59, 0x01, 0x6A])
+    assert !is_audio_stream(0x05, [])
+
+    let seg = TsSegmenter.new(2.0, 6)
+    let stream: Vec<u8> = []
+    for b in make_pat(0x1000) { stream.push(b) }
+    for b in pmt { stream.push(b) }
+    // Ten seconds, one piece of sound every half second.
+    for i in 0..21u64 { for b in make_video_pes(0x0101, 90_000 + i * 45_000, false, .None) { stream.push(b) } }
+    assert seg.push(stream.view_of()) == 5
+    assert seg.video_pid is .None
+    for s in seg.segments { assert s.duration > 1.9 && s.duration < 2.1 }
+    // Each segment opens with PAT and PMT.
+    assert seg.get_segment(3) is .Some(d) && d[2] == 0x00 && d[188 + 1] == 0x50
+}
+
 test "MPEG-TS HEVC keyframe detection, PTS wrap-around, fallback max_seg_bytes cut, and malformed packets" {
     // Malformed / short packets
     assert parse_ts_packet([0x47, 0x00]) is .None
