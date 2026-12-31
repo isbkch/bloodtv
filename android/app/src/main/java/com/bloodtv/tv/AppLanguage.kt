@@ -9,6 +9,7 @@ import java.util.Locale
 enum class AppLanguage(val code: String, val label: String) {
     ENGLISH("en", "English"),
     ARABIC("ar", "العربية"),
+    POLISH("pl", "Polski"),
     TURKISH("tr", "Türkçe");
 
     companion object {

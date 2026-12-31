@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- English. Every string also needs its Arabic (values-ar) and Turkish (values-tr) version, or the build fails.
+    <!-- English. Every string also needs its Arabic (values-ar), Polish (values-pl) and Turkish (values-tr) version, or the build fails.
          Numbers go in as text (%s): %d would print Arabic-Indic digits in Arabic. -->
     <string name="app_name" translatable="false">BloodTV</string>
     <!-- Side menu and channel list -->
