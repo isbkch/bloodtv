@@ -607,7 +607,7 @@ test "Library.remove_playlist and Epg.programs_in_window with format_hhmm" {
     assert format_hhmm(-3600) == "23:00"
 }
 
-test "update versions compare numerically and GitHub release JSON yields the Mac zip and digest" {
+test "update versions compare numerically and GitHub release JSON yields the wanted file and digest" {
     assert is_newer_version("v0.10.0", "0.9.9")
     assert is_newer_version("1.0.0", "0.99.99")
     assert is_newer_version("0.5.1", "0.5.0")
@@ -616,13 +616,18 @@ test "update versions compare numerically and GitHub release JSON yields the Mac
     assert !is_newer_version("0.6.1-beta", "0.5.0")
     assert !is_newer_version("0.6.1", "")
 
-    let raw = "{\"tag_name\":\"v0.6.1\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.1-macos-arm64.dmg\",\"browser_download_url\":\"https://gh/a.dmg\"},{\"name\":\"BloodTV-0.6.1-macos-arm64.zip\",\"browser_download_url\":\"https://gh/a.zip\",\"digest\":\"sha256:abc123\"}]}"
-    let .Some(info) = parse_release_json(raw) else { assert false; return }
-    assert info == UpdateInfo { version: "0.6.1", page_url: "https://gh/r", zip_url: "https://gh/a.zip", sha256: "abc123" }
+    let raw = "{\"tag_name\":\"v0.6.1\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.1-macos-arm64.dmg\",\"browser_download_url\":\"https://gh/a.dmg\"},{\"name\":\"BloodTV-0.6.1-macos-arm64.zip\",\"browser_download_url\":\"https://gh/a.zip\",\"digest\":\"sha256:abc123\"},{\"name\":\"BloodTV-0.6.1-android-tv-arm64-dev.apk\",\"browser_download_url\":\"https://gh/dev.apk\"},{\"name\":\"BloodTV-0.6.1-android-tv-arm64.apk\",\"browser_download_url\":\"https://gh/a.apk\",\"digest\":\"sha256:def456\"}]}"
+    let .Some(info) = parse_release_json(raw, MAC_ASSET_SUFFIX) else { assert false; return }
+    assert info == UpdateInfo { version: "0.6.1", page_url: "https://gh/r", download_url: "https://gh/a.zip", sha256: "abc123" }
+    let .Some(tv) = parse_release_json(raw, ANDROID_ASSET_SUFFIX) else { assert false; return }
+    assert tv == UpdateInfo { version: "0.6.1", page_url: "https://gh/r", download_url: "https://gh/a.apk", sha256: "def456" }
+    // Signed with somebody's debug key, so it would never install over a release
+    let dev = "{\"tag_name\":\"v0.6.1\",\"assets\":[{\"name\":\"BloodTV-0.6.1-android-tv-arm64-dev.apk\",\"browser_download_url\":\"https://gh/dev.apk\"}]}"
+    assert parse_release_json(dev, ANDROID_ASSET_SUFFIX) is .Some(only_dev) && only_dev.download_url.is_empty()
 
-    assert parse_release_json("{\"tag_name\":\"v0.6.1\",\"assets\":[]}") is .Some(bare) && bare.zip_url.is_empty()
-    assert parse_release_json("{\"message\":\"Not Found\"}") is .None
-    assert parse_release_json("<html>") is .None
+    assert parse_release_json("{\"tag_name\":\"v0.6.1\",\"assets\":[]}", MAC_ASSET_SUFFIX) is .Some(bare) && bare.download_url.is_empty()
+    assert parse_release_json("{\"message\":\"Not Found\"}", MAC_ASSET_SUFFIX) is .None
+    assert parse_release_json("<html>", MAC_ASSET_SUFFIX) is .None
 }
 
 test "LAN sync encryption matches an independent X25519/HKDF/AES-GCM vector and rejects wrong codes and tampering" {

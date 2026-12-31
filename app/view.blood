@@ -1250,7 +1250,7 @@ priv fn draw_update_dialog(a: App, mut v: ui.View<Msg>) {
                     match a.update_stage {
                         .Available(info) => {
                             button(mut v, "unotes", a.t(.WhatsNew), side, .Dark, .OpenReleasePage)
-                            if !info.zip_url.is_empty() { button(mut v, "uinst", a.t(.InstallUpdate), main, .Dark, .InstallUpdate) }
+                            if !info.download_url.is_empty() { button(mut v, "uinst", a.t(.InstallUpdate), main, .Dark, .InstallUpdate) }
                         }
                         .Ready(_) => button(mut v, "urel", a.t(.RelaunchNow), main, .Dark, .RelaunchApp)
                         .Failed(_) => {
@@ -1276,7 +1276,7 @@ pub fn update_text(a: App) -> (str, str) {
         .Idle => (a.t(.SoftwareUpdate), a.t(.YouHave(mine)))
         .Checking => (a.t(.CheckingForUpdates), a.t(.YouHave(mine)))
         .UpToDate => (a.t(.UpToDate), a.t(.IsLatest(mine)))
-        .Available(info) => if info.zip_url.is_empty() {
+        .Available(info) => if info.download_url.is_empty() {
             (a.t(.IsOut(info.version.clone())), a.t(.NoMacDownloadYet(mine)))
         } else {
             (a.t(.IsAvailable(info.version.clone())), a.t(.KeepsYourData(mine)))

@@ -233,3 +233,29 @@ Java_com_bloodtv_tv_NativeCore_nativeOpenSyncReplyJson(JNIEnv *env, jclass clazz
     (*env)->ReleaseByteArrayElements(env, reqJson, req_buf, JNI_ABORT);
     return out;
 }
+
+JNIEXPORT jstring JNICALL
+Java_com_bloodtv_tv_NativeCore_nativeAndroidReleaseJson(JNIEnv *env, jclass clazz, jbyteArray raw, jbyteArray current) {
+    (void)clazz;
+    if (raw == NULL || current == NULL) {
+        return (*env)->NewStringUTF(env, "");
+    }
+    jsize raw_n = (*env)->GetArrayLength(env, raw);
+    jbyte *raw_buf = (*env)->GetByteArrayElements(env, raw, NULL);
+    jsize current_n = (*env)->GetArrayLength(env, current);
+    jbyte *current_buf = (*env)->GetByteArrayElements(env, current, NULL);
+    blood_thread_enter();
+    uint64_t out_len = 0;
+    uint8_t *ptr = bloodtv_android_release_json(
+        (const uint8_t *)raw_buf,
+        (size_t)(raw_n > 0 ? raw_n : 0),
+        (const uint8_t *)current_buf,
+        (size_t)(current_n > 0 ? current_n : 0),
+        &out_len
+    );
+    jstring out = take_blood_string(env, ptr, out_len);
+    blood_thread_leave();
+    (*env)->ReleaseByteArrayElements(env, raw, raw_buf, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, current, current_buf, JNI_ABORT);
+    return out;
+}

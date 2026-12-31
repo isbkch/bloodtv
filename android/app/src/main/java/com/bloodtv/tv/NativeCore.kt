@@ -117,6 +117,16 @@ data class BackupBundle(
     val epgUrl: String = "",
 )
 
+/** A published release. [downloadUrl] is empty when it has no APK, and [sha256] when GitHub gave none. */
+data class Release(
+    val version: String,
+    val pageUrl: String = "",
+    val downloadUrl: String = "",
+    val sha256: String = "",
+)
+
+data class ReleaseCheck(val newer: Boolean, val release: Release)
+
 /**
  * JNI bridge to BloodTV's native `libbloodtv_core.so` compiled from Blood (`core_ffi/`).
  * All M3U, Xtream Codes, XMLTV/gzip EPG, and fuzzy search logic executes in Blood.
@@ -167,6 +177,9 @@ object NativeCore {
 
     @JvmStatic
     private external fun nativeOpenSyncReplyJson(sealed: ByteArray, reqJson: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeAndroidReleaseJson(raw: ByteArray, current: ByteArray): String
 
     fun version(): String = nativeVersion()
 
@@ -398,6 +411,22 @@ object NativeCore {
             favorites = favs,
             resumePositionsMs = resumes,
             epgUrl = obj.optString("epg_url", ""),
+        )
+    }
+
+    /** Reads GitHub's reply about the latest release, or null when it isn't one. */
+    fun androidRelease(raw: ByteArray, current: String): ReleaseCheck? {
+        val text = nativeAndroidReleaseJson(raw, current.toByteArray(Charsets.UTF_8))
+        val obj = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        val release = obj.optJSONObject("release") ?: return null
+        return ReleaseCheck(
+            newer = obj.optBoolean("newer"),
+            release = Release(
+                version = release.optString("version"),
+                pageUrl = release.optString("page_url"),
+                downloadUrl = release.optString("download_url"),
+                sha256 = release.optString("sha256"),
+            ),
         )
     }
 
