@@ -5,12 +5,14 @@ import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /**
  * A provider on this device. `/drop…` sends three seconds and hangs up, `/live…` goes on until the player leaves,
- * `/film…` has a length and serves ranges, `/busy…` answers 503, and anything else is a web page.
+ * `/film…` has a length and serves ranges, `/busy…` answers 503, a path in [pages] gives its text, and
+ * anything else is a web page.
  */
 class StreamServer : Closeable {
     private val long = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.ts").use { it.readBytes() }
@@ -21,6 +23,9 @@ class StreamServer : Closeable {
 
     /** A path whose next answers are a web page, as when an account expires. */
     @Volatile var expired: String? = null
+
+    /** Playlists and guides by path. One that waits keeps the app loading. */
+    val pages = ConcurrentHashMap<String, () -> String>()
 
     init {
         thread(isDaemon = true) {
@@ -53,6 +58,7 @@ class StreamServer : Closeable {
         try {
             when {
                 path == expired -> { head("200 OK", "Content-Type: text/html"); out.write("<html>Expired</html>".toByteArray()) }
+                pages.containsKey(path) -> { val text = pages.getValue(path)(); head("200 OK"); out.write(text.toByteArray()) }
                 path.startsWith("/busy") -> head("503 Service Unavailable", "Content-Length: 0")
                 path.startsWith("/drop") -> { head("200 OK", "Content-Type: video/mp2t"); out.write(clip) }
                 path.startsWith("/film") -> {
