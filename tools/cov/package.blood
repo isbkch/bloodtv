@@ -1,7 +1,7 @@
 /// LLVM PGO coverage test runner exercising every BloodTV package end-to-end.
 Package {
     name: "bloodtv.cov"
-    version: "0.9.0"
+    version: "0.10.0"
     entry: "bloodtv.cov.main"
     deps: [
         Dep { name: "bloodtv", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }

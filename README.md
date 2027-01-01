@@ -2,9 +2,9 @@
 
 # BloodTV
 
-**A 4.4 MB macOS download, a 4.5 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.5 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
+**A 4.4 MB macOS download, a 4.5 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.6 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
 
-Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Media Foundation / Direct3D 12 / WinHTTP on Windows, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
+Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Media Foundation / Direct3D 12 / WinHTTP on Windows, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (894 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
 
 <p>
   <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/download.svg" width="290" height="46" alt="Download BloodTV for macOS (Apple Silicon)"></a>
@@ -13,12 +13,12 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
 <p><strong>Website: <a href="https://bloodtv.isbkch.me">bloodtv.isbkch.me</a></strong></p>
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.9.0"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.10.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
   <img src="docs/images/badges/size.svg" alt="bundle: 8.2 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
   <img src="docs/images/badges/coverage.svg" alt="coverage: 97.8%">
-  <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.28"></a>
+  <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.29"></a>
   <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="license: PolyForm NC 1.0"></a>
 </p>
 
@@ -113,7 +113,7 @@ Later versions install from inside the app: choose **Check for Updates** in the 
 
 ### Windows (10 and 11, 64-bit)
 
-1. Download `BloodTV-0.9.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest) (4.5 MB).
+1. Download `BloodTV-0.10.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest) (4.5 MB).
 2. Right-click it, choose **Extract All**, and run `BloodTV\BloodTV.exe`. There is nothing to install.
 3. The app is not code-signed yet, so Windows SmartScreen may stop the first launch: choose **More info**, then **Run anyway**.
 
@@ -132,20 +132,20 @@ Not on Windows yet: subtitles, media keys, AirPlay, and in-app updates (download
 
 ### Linux (x86_64, Wayland or X11)
 
-Download `bloodtv_0.9.0_amd64.deb` or `BloodTV-0.9.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
+Download `bloodtv_0.10.0_amd64.deb` or `BloodTV-0.10.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
 
 Needs a processor with AVX2, which most PCs since 2013 have.
 
 Debian / Ubuntu (pulls in `mpv`, libcurl and the Vulkan/font libraries):
 
 ```sh
-sudo apt install ./bloodtv_0.9.0_amd64.deb
+sudo apt install ./bloodtv_0.10.0_amd64.deb
 ```
 
 Any other distribution: install `mpv`, libcurl, a Vulkan driver (Mesa), Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig, then unpack and run:
 
 ```sh
-tar -xzf BloodTV-0.9.0-linux-x86_64.tar.gz
+tar -xzf BloodTV-0.10.0-linux-x86_64.tar.gz
 ./BloodTV/bloodtv
 ```
 
@@ -153,13 +153,13 @@ On Linux the guide, search, EPG and TV Guide are drawn by BloodTV; channels play
 
 ### Android TV (64-bit `arm64-v8a`, Android 9+ / API 28+)
 
-Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 621 KB Blood `libbloodtv_core.so` engine):
+Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 894 KB Blood `libbloodtv_core.so` engine):
 
-1. **[Download `BloodTV-0.9.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.5 MB).
+1. **[Download `BloodTV-0.10.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.6 MB).
 2. Sideload over ADB (or install via a TV file manager):
 
 ```sh
-adb install -r BloodTV-0.9.0-android-tv-arm64.apk
+adb install -r BloodTV-0.10.0-android-tv-arm64.apk
 ```
 
 Versions after v0.9.0 update themselves: choose **Update to …** in the side menu when it appears, or **Check for Updates** to look now. BloodTV checks the download, then Android asks you to confirm, and the first time also to allow installs from BloodTV. v0.9.0 and older can't do this, so sideload the new version over them once.
@@ -176,13 +176,27 @@ This gives `build/BloodTV-<version>-android-tv-arm64-dev.apk`, signed with your 
 
 ---
 
+## Where do I get channels?
+
+BloodTV is only a player: it comes with a few test streams, but no channels or playlists. You add your own, for example from:
+
+- **Your TV or internet provider.** If you pay for IPTV, ask for your M3U link or Xtream Codes login (server, username and password), and whether your plan includes HD or 4K channels.
+- **Free public channels.** [iptv-org](https://github.com/iptv-org/iptv) collects publicly available streams from around the world. 4K is rare, and some links stop working or only play in certain countries.
+- **Your own antenna.** A network tuner such as [HDHomeRun](https://info.hdhomerun.com/info/http_api) offers its channels as a playlist at `http://hdhomerun.local/lineup.m3u`. Channels broadcast in MPEG-2, common in the US, [don't play on Windows](#windows-10-and-11-64-bit).
+
+Then add the link or login with `Cmd+L` (`Ctrl+L` on Windows and Linux), or **+ Source** on Android TV.
+
+Picture quality comes from the stream: BloodTV can't turn an SD channel into HD or 4K. If your playlist has several versions of a channel, pick the one marked FHD, UHD or 4K.
+
+---
+
 ## Build From Source
 
 ### Requirements
 
 - **macOS 15+** on **Apple Silicon** (`arm64`)
 - **Xcode Command Line Tools** (`xcode-select --install`)
-- **[Blood](https://github.com/anomalyco/blood) `0.0.28`**:
+- **[Blood](https://github.com/anomalyco/blood) `0.0.29`**:
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
@@ -215,7 +229,7 @@ open build/BloodTV.app
 
 ### Windows
 
-Needs [LLVM](https://github.com/llvm/llvm-project/releases) (Clang 16+ with `lld-link`), the MSVC C++ Build Tools with a Windows SDK, Blood `0.0.28` for Windows, and Git Bash. Clone with `git clone -c core.autocrlf=false`, then in Git Bash:
+Needs [LLVM](https://github.com/llvm/llvm-project/releases) (Clang 16+ with `lld-link`), the MSVC C++ Build Tools with a Windows SDK, Blood `0.0.29` for Windows, and Git Bash. Clone with `git clone -c core.autocrlf=false`, then in Git Bash:
 
 ```sh
 blood test
@@ -224,7 +238,7 @@ blood test
 
 ### Linux
 
-On Debian/Ubuntu, `./scripts/setup_linux_deps` installs everything the Linux build needs (uses `sudo`): Clang ≥ 19 (Blood's Linux UI uses C23 `#embed`), the Wayland/X11, font and libcurl dev packages, `mpv`, `lintian`, and wgpu-native v29 into `/usr/local`. Then, with Blood `0.0.28` installed as above:
+On Debian/Ubuntu, `./scripts/setup_linux_deps` installs everything the Linux build needs (uses `sudo`): Clang ≥ 19 (Blood's Linux UI uses C23 `#embed`), the Wayland/X11, font and libcurl dev packages, `mpv`, `lintian`, and wgpu-native v29 into `/usr/local`. Then, with Blood `0.0.29` installed as above:
 
 ```sh
 export BLOOD_CC=$(command -v clang-20)   # if the script printed this line
@@ -282,7 +296,7 @@ BloodTV is organized into 8 cleanly separated Blood packages plus the Android TV
 | Package | Responsibility |
 | :--- | :--- |
 | [`core/`](core/) | Pure logic (zero FFI): M3U/M3U8 parser, Xtream Codes Live/VOD decoders, XMLTV EPG & gzip, fuzzy search, and 188-byte MPEG-TS → Live HLS segmenter |
-| [`core_ffi/`](core_ffi/) | Stateless C-ABI shared library (`libbloodtv_core.so`, 621 KB stripped ARM64) cross-compiled with `blood build --emit cdylib --target aarch64-linux-android` |
+| [`core_ffi/`](core_ffi/) | Stateless C-ABI shared library (`libbloodtv_core.so`, 894 KB stripped ARM64) cross-compiled with `blood build --emit cdylib --target aarch64-linux-android` |
 | [`android/`](android/) | Android TV APK (Jetpack Compose 10-foot D-Pad UI + Media3 ExoPlayer + thin C JNI bridge to `libbloodtv_core.so`) |
 | [`sources/`](sources/) | Networking: macOS `NSURLSession`, Linux libcurl (`curl_shim.c`), Windows WinHTTP (`winhttp_shim.c`) — one-shot HTTP GET + live chunked streaming with custom headers |
 | [`relay/`](relay/) | Token-protected HTTP server serving live segmented `.m3u8`/`.ts` and proxied HLS playlists to the Mac and AirPlay receivers |
@@ -350,11 +364,11 @@ Whether you write **Blood**, **Kotlin / Jetpack Compose**, **C / JNI**, or **mac
 Want to pair with your AI coding agent to pick up a roadmap item? Copy and paste this prompt directly into your agent:
 
 ````text
-You are helping me contribute to BloodTV (https://github.com/isbkch/bloodtv), a native macOS (Apple Silicon) & Android TV IPTV player written in Blood (v0.0.28) with a shared C-ABI core (`core_ffi/` -> `libbloodtv_core.so`) and a Jetpack Compose + Media3 ExoPlayer Android TV shell (`android/`).
+You are helping me contribute to BloodTV (https://github.com/isbkch/bloodtv), a native macOS (Apple Silicon) & Android TV IPTV player written in Blood (v0.0.29) with a shared C-ABI core (`core_ffi/` -> `libbloodtv_core.so`) and a Jetpack Compose + Media3 ExoPlayer Android TV shell (`android/`).
 
 1. Setup & Environment:
    - Clone https://github.com/isbkch/bloodtv (or inspect the current checkout if already cloned) and read `README.md` and `workspace.blood`.
-   - Check if `blood` (v0.0.28) is installed (`export PATH="$HOME/.blood/bin:$PATH" && blood --version`). If missing, install it with:
+   - Check if `blood` (v0.0.29) is installed (`export PATH="$HOME/.blood/bin:$PATH" && blood --version`). If missing, install it with:
      `curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh`
    - Run `blood check && blood test` to confirm a clean baseline.
    - If we are working on Android TV, also verify Android SDK/NDK (API 28+) and JDK 21 are available for `./scripts/build_android`.

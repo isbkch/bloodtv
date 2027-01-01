@@ -269,6 +269,8 @@ pub enum Text {
     ExportFailed
     ImportedPlaylists(u64)
     BadBackup
+    /// The file name under which an unreadable library was kept.
+    LibrarySetAside(str)
     CannotReadBackup
 
     // Loading and playback errors
@@ -647,6 +649,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .ExportFailed => pick(l, "Failed to write backup file", "تعذّرت كتابة ملف النسخة الاحتياطية", "Yedek dosyası yazılamadı")
         .ImportedPlaylists(n) => pick(l, "Imported ${n} playlists from backup", "قوائم التشغيل المستوردة من النسخة الاحتياطية: ${n}", "Yedekten ${n} oynatma listesi içe aktarıldı")
         .BadBackup => pick(l, "Invalid BloodTV backup JSON file", "ملف نسخة BloodTV الاحتياطية (JSON) غير صالح", "Geçersiz BloodTV JSON yedek dosyası")
+        .LibrarySetAside(name) => pick(l, "Could not read your saved library, so BloodTV started a new one. The old file is kept as ${name}", "تعذّرت قراءة مكتبتك المحفوظة، فبدأ BloodTV مكتبة جديدة. الملف القديم محفوظ باسم ${iso(name)}", "Kayıtlı kitaplığınız okunamadı, bu yüzden BloodTV yeni bir kitaplık başlattı. Eski dosya ${name} adıyla saklandı")
         .CannotReadBackup => pick(l, "Could not read backup file", "تعذّرت قراءة ملف النسخة الاحتياطية", "Yedek dosyası okunamadı")
 
         .PlaylistNotText => pick(l, "Playlist is not valid UTF-8", "قائمة التشغيل ليست نص UTF-8 صالحًا", "Oynatma listesi geçerli UTF-8 değil")

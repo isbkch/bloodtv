@@ -1,0 +1,385 @@
+/// The background fetchers against a provider on this machine: what reaches the screen, and what may replace the
+/// playlist and guide saved earlier.
+namespace bloodtv
+
+/// What the provider answers when the request's path ends in `path`; anything it has no reply for is a 404.
+priv struct Canned {
+    path: str
+    status: str = "200 OK"
+    body: Vec<u8> = []
+}
+
+priv fn text_reply(path: str, body: str) -> Canned { Canned { path: path.clone(), body: std.bytes.of_str(body) } }
+
+/// Answers until `stop`, noting each path asked for. It never waits for a client, so a fetch that isn't made can't hang
+/// the test.
+priv fn run_provider(listener: std.os.Fd, replies: [Canned], asked: Shared<Mutex<Vec<str>>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
+    while !stop.with({ s => s.load(.Acquire) }) {
+        let .Ok(c) = try std.sys.Net.accept_nonblocking(listener) else {
+            std.time.sleep(std.time.millis(3))
+            continue
+        }
+        let _ = try std.sys.Net.set_nonblocking(c, false)
+        let req = std.bytes.Bytes.with_capacity(1024)
+        // A request can arrive in pieces.
+        while !(req.to_str() ?? "").contains("\r\n\r\n") {
+            let n = (try std.sys.Net.recv_upto(c, mut req, 4096)).ok() ?? 0
+            if n == 0 { break }
+        }
+        let words = (req.to_str() ?? "").split(" ")
+        let path = if words.len() > 1 { words[1].clone() } else { "" }
+        asked.with_mutex { mut q => q.push(path.clone()) }
+        let status = "404 Not Found"
+        let body: Vec<u8> = []
+        for r in replies {
+            if path.ends_with(r.path) {
+                status = r.status.clone()
+                body = r.body.clone()
+                break
+            }
+        }
+        let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 ${status}\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n"))
+        if !body.is_empty() { let _ = try std.sys.Net.send(c, body) }
+        std.sys.Net.close_quiet(move c)
+    }
+}
+
+/// Waits for `want` results. The limit only matters when something is broken, so it leaves room for a busy machine.
+priv fn wait_for_results(count: () -> u64, want: u64) needs { std.sys.Clock } {
+    for _ in 0..3000u64 {
+        if count() >= want { return }
+        std.time.sleep(std.time.millis(10))
+    }
+}
+
+/// Runs the playlist fetcher over `jobs`, which are given the provider's address, and returns its results and the paths
+/// it asked for.
+priv fn fetch_from(replies: [Canned], cache_db: str, jobs: (str) -> Vec<FetchJob>) -> (Vec<FetchResult>, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+    let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return ([], []) }
+    defer std.sys.Net.close_quiet(move listener)
+    let _ = try std.sys.Net.set_nonblocking(listener, true)
+    let todo = jobs("http://127.0.0.1:${(try std.sys.Net.local_port(listener)).ok() ?? 0}")
+    let want = todo.len()
+
+    let queue: Shared<Mutex<Vec<FetchJob>>> = Shared.new_mutex<Vec<FetchJob>>(move todo)
+    defer Shared.release_mutex(move queue)
+    let inbox: Shared<Mutex<Vec<FetchResult>>> = Shared.new_mutex<Vec<FetchResult>>([])
+    defer Shared.release_mutex(move inbox)
+    let asked: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex(move asked)
+    let stop: Shared<Atomic<bool>> = Shared.new_atomic(false)
+    defer Shared.release_atomic(move stop)
+    scope {
+        let provider = fork {
+            let log = asked.share()
+            let st = stop.share()
+            run_provider(listener, replies, log, st)
+            Shared.release_mutex(move log)
+            Shared.release_atomic(move st)
+        }
+        let worker = fork {
+            let q = queue.share()
+            let out = inbox.share()
+            let st = stop.share()
+            run_playlist_fetcher(q, out, cache_db.clone(), st)
+            Shared.release_mutex(move q)
+            Shared.release_mutex(move out)
+            Shared.release_atomic(move st)
+        }
+        wait_for_results({ => inbox.with_mutex({ q => q.len() }) }, want)
+        stop.with { s => s.store(true, .Release) }
+        std.tasks.Task.join_ok(move provider)
+        std.tasks.Task.join_ok(move worker)
+    }
+    (inbox.with_mutex { mut q => std.mem.take(mut q) }, asked.with_mutex { mut q => std.mem.take(mut q) })
+}
+
+/// The same for the guide fetcher.
+priv fn guides_from(replies: [Canned], cache_db: str, jobs: (str) -> Vec<str>) -> Vec<EpgResult> needs { std.sys.Host, std.tasks.Tasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+    let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return [] }
+    defer std.sys.Net.close_quiet(move listener)
+    let _ = try std.sys.Net.set_nonblocking(listener, true)
+    let todo = jobs("http://127.0.0.1:${(try std.sys.Net.local_port(listener)).ok() ?? 0}")
+    let want = todo.len()
+
+    let queue: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>(move todo)
+    defer Shared.release_mutex(move queue)
+    let inbox: Shared<Mutex<Vec<EpgResult>>> = Shared.new_mutex<Vec<EpgResult>>([])
+    defer Shared.release_mutex(move inbox)
+    let asked: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex(move asked)
+    let stop: Shared<Atomic<bool>> = Shared.new_atomic(false)
+    defer Shared.release_atomic(move stop)
+    scope {
+        let provider = fork {
+            let log = asked.share()
+            let st = stop.share()
+            run_provider(listener, replies, log, st)
+            Shared.release_mutex(move log)
+            Shared.release_atomic(move st)
+        }
+        let worker = fork {
+            let q = queue.share()
+            let out = inbox.share()
+            let st = stop.share()
+            run_epg_fetcher(q, out, cache_db.clone(), st)
+            Shared.release_mutex(move q)
+            Shared.release_mutex(move out)
+            Shared.release_atomic(move st)
+        }
+        wait_for_results({ => inbox.with_mutex({ q => q.len() }) }, want)
+        stop.with { s => s.store(true, .Release) }
+        std.tasks.Task.join_ok(move provider)
+        std.tasks.Task.join_ok(move worker)
+    }
+    inbox.with_mutex { mut q => std.mem.take(mut q) }
+}
+
+priv fn account(server: str) -> bloodtv.core.XtreamConfig {
+    bloodtv.core.XtreamConfig { server: server.clone(), username: "al", password: "pw" }
+}
+
+priv fn names(channels: [bloodtv.core.Channel]) -> Vec<str> {
+    let out: Vec<str> = []
+    for ch in channels { out.push(ch.name.clone()) }
+    out
+}
+
+/// A cache holding a playlist and series under `key`, saved at `SAVED_AT`.
+priv const SAVED_AT: i64 = 1_798_390_000
+
+priv fn seed_cache(cache_db: str, key: str) -> bool needs { std.sys.Fs } {
+    save_playlist_cache(cache_db, key, "Saved", [bloodtv.core.Channel { name: "Saved TV", url: "http://ex/1.ts" }], "http://ex/epg", SAVED_AT)
+        && save_series_cache(cache_db, key, [bloodtv.core.SeriesItem { series_id: "1", name: "Saved series" }])
+}
+
+/// Whether the cache still holds exactly what `seed_cache` put there.
+priv fn cache_is_untouched(cache_db: str, key: str) -> bool needs { std.sys.Fs } {
+    let .Some(c) = load_playlist_cache(cache_db, key) else { return false }
+    c.title == "Saved" && c.updated_unix == SAVED_AT && c.epg_url == "http://ex/epg" && names(c.channels) == ["Saved TV"] && c.series is .Some(s) && s.len() == 1 && s[0].name == "Saved series"
+}
+
+priv const LIVE: str = "[{\"stream_id\":1,\"name\":\"News\",\"category_id\":\"5\"},{\"stream_id\":2,\"name\":\"Sport\"}]"
+
+priv fn full_account() -> Vec<Canned> {
+    [
+        text_reply("&action=get_live_categories", "[{\"category_id\":\"5\",\"category_name\":\"Info\"}]")
+        text_reply("&action=get_live_streams", LIVE)
+        text_reply("&action=get_vod_categories", "[{\"category_id\":\"6\",\"category_name\":\"Drama\"}]")
+        text_reply("&action=get_vod_streams", "[{\"stream_id\":3,\"name\":\"Film\",\"category_id\":\"6\",\"container_extension\":\"mkv\"}]")
+        text_reply("&action=get_series_categories", "[{\"category_id\":\"7\",\"category_name\":\"Crime\"}]")
+        text_reply("&action=get_series", "[{\"series_id\":4,\"name\":\"Show\",\"category_id\":\"7\"}]")
+    ]
+}
+
+test "an Xtream account loads its channels, films and series, and saves them for the next start" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-xtream-")?
+        defer { let _ = try dir.close() }
+        let db = dir.join("cache.db")?
+        let (got, asked) = fetch_from(full_account(), db, { at => [.Xtream("TV", account(at), "key")] })
+        assert got.len() == 1
+        assert got[0].key == "key" && got[0].title == "TV" && got[0].error is .None && got[0].series_id.is_empty()
+        assert names(got[0].channels) == ["News", "Sport", "Film"]
+        assert got[0].channels[0].group == "Info" && got[0].channels[1].group == "Live TV" && got[0].channels[2].group == "Movies · Drama"
+        assert got[0].channels[0].url.ends_with("/live/al/pw/1.ts") && got[0].channels[2].url.ends_with("/movie/al/pw/3.mkv")
+        assert !got[0].channels[0].is_vod && got[0].channels[2].is_vod
+        assert got[0].series is .Some(s) && s.len() == 1 && s[0].name == "Show" && s[0].group == "Crime"
+        assert got[0].epg_url is .Some(guide) && guide.ends_with("/xmltv.php?username=al&password=pw")
+        // Accounts often allow one connection, so each list is asked for once.
+        assert asked.len() == 6
+        for path in asked { assert path.starts_with("/player_api.php?username=al&password=pw&action=get_") }
+
+        let .Some(saved) = load_playlist_cache(db, "key") else { assert false; return }
+        assert saved.title == "TV" && saved.channels == got[0].channels && saved.series == got[0].series
+        assert saved.epg_url == (got[0].epg_url ?? "")
+        assert !saved.is_stale(true, std.time.wall_ns() / 1_000_000_000)
+    }
+}
+
+test "an Xtream account without films or series still shows its channels, and keeps the saved series" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-xtream-")?
+        defer { let _ = try dir.close() }
+        let db = dir.join("cache.db")?
+        assert seed_cache(db, "key")
+        // Everything but the channels answers 404, the names of their groups included.
+        let (got, _) = fetch_from([text_reply("&action=get_live_streams", LIVE)], db, { at => [.Xtream("TV", account(at), "key")] })
+        assert got.len() == 1 && got[0].error is .None
+        assert names(got[0].channels) == ["News", "Sport"] && got[0].channels[0].group == "Live TV"
+        // Not an empty list: that would clear the series on screen.
+        assert got[0].series is .None
+        let .Some(saved) = load_playlist_cache(db, "key") else { assert false; return }
+        assert names(saved.channels) == ["News", "Sport"]
+        assert saved.series is .Some(s) && s.len() == 1 && s[0].name == "Saved series"
+
+        // An account that lists no series does clear them.
+        let none = full_account()
+        none[5] = text_reply("&action=get_series", "[]")
+        let (again, _) = fetch_from(none, db, { at => [.Xtream("TV", account(at), "key")] })
+        assert again.len() == 1 && again[0].series == .Some([])
+        assert load_playlist_cache(db, "key") is .Some(c) && c.series == .Some([])
+    }
+}
+
+test "a failed Xtream load says why and leaves the saved playlist alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-xtream-")?
+        defer { let _ = try dir.close() }
+        let db = dir.join("cache.db")?
+        assert seed_cache(db, "key")
+        let refused = Canned { path: "&action=get_live_streams", status: "403 Forbidden" }
+        let not_text = Canned { path: "&action=get_live_streams", body: [0x5B, 0xFF, 0xFE, 0x5D] }
+        for (reply, why) in [(refused, Text.XtreamFailed(.HttpStatus(403))), (not_text, Text.XtreamNotText)] {
+            let (got, asked) = fetch_from([Canned { path: reply.path.clone(), status: reply.status.clone(), body: reply.body.clone() }], db, { at => [.Xtream("TV", account(at), "key")] })
+            assert got.len() == 1 && got[0].key == "key" && got[0].channels.is_empty() && got[0].error == .Some(why.clone())
+            // There is no point in asking for the films and series.
+            assert asked.len() == 2
+            assert cache_is_untouched(db, "key")
+        }
+        // What an expired account gets for every request, with status 200.
+        let (got, _) = fetch_from([text_reply("", "{\"user_info\":{\"auth\":0}}")], db, { at => [.Xtream("TV", account(at), "key")] })
+        assert got.len() == 1 && got[0].channels.is_empty()
+        assert cache_is_untouched(db, "key")
+    }
+}
+
+test "a series loads its episodes, or says why it couldn't" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-series-")?
+        defer { let _ = try dir.close() }
+        let db = dir.join("cache.db")?
+        let replies: Vec<Canned> = [
+            text_reply("&action=get_series_info&series_id=12", "{\"info\":{\"name\":\"Show\"},\"episodes\":{\"1\":[{\"id\":\"9\",\"title\":\"Pilot\"}]}}")
+            Canned { path: "&series_id=13", status: "500 Internal Server Error" }
+            Canned { path: "&series_id=14", body: [0xFF, 0xFE] }
+        ]
+        let (got, _) = fetch_from(replies, db, { at => [
+            .SeriesInfo(account(at), "12", "key")
+            .SeriesInfo(account(at), "13", "key")
+            .SeriesInfo(account(at), "14", "key")
+        ] })
+        assert got.len() == 3
+        // The loop needs both of these to tell whether that series is still open.
+        for i in 0..3u64 { assert got[i].key == "key" && got[i].series_id == "${12 + i}" }
+        assert got[0].error is .None
+        let .Some(info) = got[0].series_info else { assert false; return }
+        assert info.name == "Show" && info.episodes.len() == 1
+        assert info.episodes[0].url.ends_with("/series/al/pw/9.mp4")
+        assert got[1].series_info is .None && got[1].error == .Some(.SeriesFailed(.HttpStatus(500)))
+        assert got[2].series_info is .None && got[2].error == .Some(.SeriesNotText)
+        // Episodes are not a playlist.
+        assert load_playlist_cache(db, "key") is .None
+    }
+}
+
+test "a playlist that comes back broken never replaces the saved one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-m3u-")?
+        defer { let _ = try dir.close() }
+        let db = dir.join("cache.db")?
+        assert seed_cache(db, "key")
+        let replies: Vec<Canned> = [
+            text_reply("/page", "<html><body>Your subscription has expired</body></html>")
+            Canned { path: "/latin1", body: [0x23, 0x45, 0x58, 0x54, 0x4D, 0x33, 0x55, 0x0A, 0xE9, 0x0A] }
+            Canned { path: "/down", status: "503 Service Unavailable" }
+            text_reply("/empty", "#EXTM3U\n")
+            text_reply("/nothing", "")
+        ]
+        let (got, _) = fetch_from(replies, db, { at => [
+            .M3uUrl("TV", "${at}/page", "key")
+            .M3uUrl("TV", "${at}/latin1", "key")
+            .M3uUrl("TV", "${at}/down", "key")
+            .M3uUrl("TV", "${at}/gone", "key")
+            .M3uUrl("TV", "${at}/empty", "key")
+            .M3uUrl("TV", "${at}/nothing", "key")
+        ] })
+        let errors: Vec<Option<Text>> = []
+        for r in got {
+            assert r.channels.is_empty() && r.key == "key"
+            errors.push(r.error.clone())
+        }
+        assert errors == [
+            .Some(.NotAPlaylist)
+            .Some(.PlaylistNotText)
+            .Some(.PlaylistFailed(.HttpStatus(503)))
+            .Some(.PlaylistFailed(.HttpStatus(404)))
+            .None // a real playlist, with nothing in it
+            .Some(.NotAPlaylist)
+        ]
+        assert cache_is_untouched(db, "key")
+
+        // A good one does replace it, guide address and all.
+        let (good, _) = fetch_from([text_reply("/ok", "#EXTM3U url-tvg=\"http://ex/new\"\n#EXTINF:-1,New TV\nhttp://ex/2.ts\n")], db, { at => [.M3uUrl("Fresh", "${at}/ok", "key")] })
+        assert good.len() == 1 && good[0].error is .None && good[0].epg_url == .Some("http://ex/new")
+        assert load_playlist_cache(db, "key") is .Some(c) && c.title == "Fresh" && names(c.channels) == ["New TV"] && c.epg_url == "http://ex/new" && c.updated_unix > SAVED_AT
+    }
+}
+
+/// A guide with a programme that is on now, and one from 2020.
+priv const GUIDE: str = "<tv><programme start=\"20200101000000 +0000\" stop=\"20200101010000 +0000\" channel=\"c\"><title>Over</title></programme><programme start=\"20200101000000 +0000\" stop=\"20990101000000 +0000\" channel=\"c\"><title>On</title></programme></tv>"
+
+test "a guide loads from the web, gzipped or not, or from a file, and is saved without what is over" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-guide-")?
+        defer { let _ = try dir.close() }
+        let db = dir.join("cache.db")?
+        let file = dir.join("guide.xml.gz")?
+        let zipped = std.compress.gzip.compress(std.bytes.of_str(GUIDE))
+        std.sys.Fs.write(file, zipped)?
+        let places: Vec<str> = []
+        let got = guides_from([text_reply("/guide.xml", GUIDE), Canned { path: "/guide.xml.gz", body: zipped }], db, { at =>
+            places = ["${at}/guide.xml", "${at}/guide.xml.gz", file.clone()]
+            places.clone()
+        })
+        assert got.len() == 3 && places.len() == 3
+        let now = std.time.wall_ns() / 1_000_000_000
+        for i in 0..3u64 {
+            assert got[i].error is .None && got[i].epg.total_programs == 2
+            let .Some((saved, at)) = load_epg_cache(db, places[i], 0) else { assert false; return }
+            assert saved.total_programs == 1 && saved.all_programs()[0].title == "On"
+            assert at <= now && now - at < 600
+        }
+    }
+}
+
+test "a guide that fails to load says why and leaves the saved one alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-guide-")?
+        defer { let _ = try dir.close() }
+        let db = dir.join("cache.db")?
+        let missing = dir.join("missing.xml")?
+        let places: Vec<str> = []
+        let got = guides_from([
+            Canned { path: "/down", status: "502 Bad Gateway" }
+            text_reply("/page", "<html>Not here</html>")
+            Canned { path: "/torn.gz", body: [0x1F, 0x8B, 0x08, 0x00, 0xFF, 0xFF] }
+        ], db, { at =>
+            places = ["${at}/down", "${at}/page", "${at}/torn.gz", missing.clone()]
+            for p in places { let _ = save_epg_cache(db, p, bloodtv.core.parse_xmltv(std.bytes.of_str(GUIDE)), 0, SAVED_AT) }
+            places.clone()
+        })
+        assert got.len() == 4
+        for r in got { assert r.epg.total_programs == 0 }
+        assert got[0].error == .Some(.EpgFailed(.HttpStatus(502)))
+        assert got[3].error == .Some(.CannotReadEpg(missing))
+        for p in places { assert load_epg_cache(db, p, 0) is .Some((saved, at)) && saved.total_programs == 2 && at == SAVED_AT }
+    }
+}
+
+test "an update is only ever downloaded from this project's releases" {
+    provide { std.sys.Host, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let app = RunningApp { path: "/nonexistent/BloodTV.app", version: "0.1.0" }
+        for url in [
+            ""
+            "http://127.0.0.1:9/BloodTV.zip"
+            "http://github.com/isbkch/bloodtv/releases/download/v9/a.zip"
+            "https://github.com.evil.example/isbkch/bloodtv/releases/download/v9/a.zip"
+            "https://evil.example/https://github.com/isbkch/bloodtv/releases/download/v9/a.zip"
+            "https://github.com/isbkch/bloodtv/releases/downloads"
+        ] {
+            let info = bloodtv.core.UpdateInfo { version: "9.0.0", download_url: url.clone() }
+            assert download_and_install(app, info, { => true }) == .Failed(.NoMacDownload)
+        }
+    }
+}

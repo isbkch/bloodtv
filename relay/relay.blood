@@ -298,7 +298,7 @@ priv fn send_relay_worker(ch: std.sync.Channel<Relay>, move r: Relay) {
 
 /// Serve concurrent AVPlayer and AirPlay requests without blocking accept on upstream fetches.
 pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, Sock } {
-    let client_ch = std.sync.Channel.new<i32>(32)
+    let client_ch = std.sync.Channel.new<std.os.Fd>(32)
     let worker_relays = std.sync.Channel.new<Relay>(4)
     send_relay_worker(worker_relays, r.share())
     send_relay_worker(worker_relays, r.share())
@@ -318,13 +318,10 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.R
                     match (try std.sys.Net.accept_nonblocking(listener)) {
                         .Ok(client) => {
                             let _ = try std.sys.Net.set_nonblocking(client, false)
-                            let raw = std.os.into_raw(move client)
-                            match client_ch.try_send(raw) {
+                            match client_ch.try_send(move client) {
                                 .Ok(_) => {}
-                                .Err(_) => {
-                                    let fd = std.os.from_raw(raw)
-                                    std.sys.Net.close_quiet(move fd)
-                                }
+                                .Err(.Full { item }) => std.sys.Net.close_quiet(move item)
+                                .Err(.Closed { item }) => std.sys.Net.close_quiet(move item)
                             }
                         }
                         .Err(_) => std.time.sleep(std.time.millis(6))
@@ -340,15 +337,12 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.R
         }
     }
 
-    std.sync.Channel.close_drain(move client_ch, { move raw =>
-        let fd = std.os.from_raw(raw)
-        std.sys.Net.close_quiet(move fd)
-    })
+    std.sync.Channel.close_drain(move client_ch, { move fd => std.sys.Net.close_quiet(move fd) })
     std.sync.Channel.close_drain(move worker_relays, { move wr => wr.release() })
 }
 
 priv fn relay_http_worker(
-    move clients: std.sync.Receiver<i32>,
+    move clients: std.sync.Receiver<std.os.Fd>,
     move relays: std.sync.Receiver<Relay>,
 ) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, Sock } {
     defer std.sync.Receiver.release(move clients)
@@ -358,8 +352,7 @@ priv fn relay_http_worker(
     defer r.release()
     loop {
         match (try clients.recv()) {
-            .Ok(raw) => {
-                let fd = std.os.from_raw(raw)
+            .Ok(fd) => {
                 if !r.is_stopping() && bound_client_io(fd) { r.handle_client(fd) }
                 std.sys.Net.close_quiet(move fd)
             }

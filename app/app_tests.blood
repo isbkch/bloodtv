@@ -199,7 +199,6 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
-        let raw_fd = listener.borrow().raw_fd()
 
         let cache_dir = std.r#test.TempDir.with_prefix("bloodtv-fetch-cache-")?
         defer { let _ = try cache_dir.close() }
@@ -219,8 +218,7 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
 
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                if (try std.sys.Net.accept(fd)) is .Ok(c) {
+                if (try std.sys.Net.accept(listener)) is .Ok(c) {
                     let req = std.bytes.Bytes.with_capacity(256)
                     let _ = try std.sys.Net.recv_upto(c, mut req, 1024)
                     let body = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Loopback TV\nhttp://127.0.0.1/live.ts\n"
@@ -228,7 +226,6 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
                     let _ = try std.sys.Net.send(c, std.bytes.of_str(resp))
                     std.sys.Net.close_quiet(move c)
                 }
-                let _ = std.os.into_raw(move fd)
             }
             let worker = fork {
                 let q = jobs.share()
@@ -260,7 +257,7 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
 }
 
 test "run_gui_with executes full headless window loop with relay, player, EPG, PiP, and persistence" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.DropHost, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.DropHost, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
         defer { let _ = try dir.close() }
         let epg_file = dir.join("epg.xml")?
@@ -453,7 +450,7 @@ test "a stalled stream reconnects by itself twice, then waits for the user" {
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.DropHost, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.DropHost, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-sqlite-cache-")?
         defer { let _ = try dir.close() }
         let db_path = dir.join("cache.db")?
@@ -686,14 +683,12 @@ test "check_for_update reports available, current, and rate-limited replies over
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
-        let raw_fd = listener.borrow().raw_fd()
         let url = "http://127.0.0.1:${port}/latest"
         let body = "{\"tag_name\":\"v0.6.1\",\"assets\":[]}"
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
                 for i in 0..3u64 {
-                    if (try std.sys.Net.accept(fd)) is .Ok(c) {
+                    if (try std.sys.Net.accept(listener)) is .Ok(c) {
                         let req = std.bytes.Bytes.with_capacity(256)
                         let _ = try std.sys.Net.recv_upto(c, mut req, 1024)
                         let status = if i < 2 { "200 OK" } else { "403 Forbidden" }
@@ -701,7 +696,6 @@ test "check_for_update reports available, current, and rate-limited replies over
                         std.sys.Net.close_quiet(move c)
                     }
                 }
-                let _ = std.os.into_raw(move fd)
             }
             assert check_for_update(url, "0.5.0", { => true }) is .Available(info) && info.version == "0.6.1"
             assert check_for_update(url, "0.6.1", { => true }) is .UpToDate
@@ -767,7 +761,7 @@ test "about dialog state, version formatting, app icon renderer, and headless re
 
     assert about_version_label("0.6.0", "1", .En) == "Version 0.6.0 (1)"
     assert about_version_label("0.6.0", "", .En) == "Version 0.6.0"
-    assert about_version_label("", "", .En) == "Version 0.9.0 (beta)"
+    assert about_version_label("", "", .En) == "Version 0.10.0 (beta)"
 
     assert app_icon_rgba(0).is_empty()
     let icon = app_icon_rgba(64)

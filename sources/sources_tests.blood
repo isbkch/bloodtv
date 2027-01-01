@@ -18,14 +18,11 @@ test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooL
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
-        let raw_fd = listener.borrow().raw_fd()
 
         // 200 OK with custom User-Agent & Referer
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl\r\nContent-Length: 11\r\nConnection: close\r\n\r\n#EXTM3U\nfoo")
-                let _ = std.os.into_raw(move fd)
+                serve_once(listener, "HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl\r\nContent-Length: 11\r\nConnection: close\r\n\r\n#EXTM3U\nfoo")
             }
             let opts = RequestOpts { user_agent: "BloodTVTest/1.0", referrer: "https://ref.test/", max_bytes: 1024, timeout_secs: 5.0 }
             let res = try fetch_url("http://127.0.0.1:${port}/list.m3u", opts, { => true })
@@ -36,9 +33,7 @@ test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooL
         // 404 HttpStatus
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                serve_once(fd, "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope")
-                let _ = std.os.into_raw(move fd)
+                serve_once(listener, "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope")
             }
             let res = try fetch_url("http://127.0.0.1:${port}/missing", RequestOpts { timeout_secs: 5.0 }, { => true })
             std.tasks.Task.join_ok(move srv)
@@ -48,9 +43,7 @@ test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooL
         // TooLarge
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n01234567890123456789")
-                let _ = std.os.into_raw(move fd)
+                serve_once(listener, "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n01234567890123456789")
             }
             let res = try fetch_url("http://127.0.0.1:${port}/big", RequestOpts { max_bytes: 5, timeout_secs: 5.0 }, { => true })
             std.tasks.Task.join_ok(move srv)
@@ -68,19 +61,16 @@ test "fetch_url asks for part of a file and says which part came" {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
-        let raw_fd = listener.borrow().raw_fd()
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
                 let sent = ""
-                if (try std.sys.Net.accept(fd)) is .Ok(client) {
+                if (try std.sys.Net.accept(listener)) is .Ok(client) {
                     let req = std.bytes.Bytes.with_capacity(512)
                     let _ = try std.sys.Net.recv_upto(client, mut req, 2048)
                     sent = req.to_str() ?? ""
                     let _ = try std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes 2-5/10\r\nContent-Length: 4\r\nConnection: close\r\n\r\n2345"))
                     std.sys.Net.close_quiet(move client)
                 }
-                let _ = std.os.into_raw(move fd)
                 sent
             }
             let res = try fetch_url("http://127.0.0.1:${port}/film.mp4", RequestOpts { range: "2-5", timeout_secs: 5.0 }, { => true })
@@ -99,14 +89,11 @@ test "stream_url streams live bytes, handles early stop, HTTP errors, and BadUrl
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
-        let raw_fd = listener.borrow().raw_fd()
 
         // Live streaming chunks
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 10\r\nConnection: close\r\n\r\nABCDEFGHIJ")
-                let _ = std.os.into_raw(move fd)
+                serve_once(listener, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 10\r\nConnection: close\r\n\r\nABCDEFGHIJ")
             }
             let got = std.bytes.Bytes.new()
             let res = try stream_url("http://127.0.0.1:${port}/live.ts", "StreamUA", "https://ref/", { => true }, { chunk =>
@@ -121,9 +108,7 @@ test "stream_url streams live bytes, handles early stop, HTTP errors, and BadUrl
         // HTTP 503 error on stream_url
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                serve_once(fd, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                let _ = std.os.into_raw(move fd)
+                serve_once(listener, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             }
             let res = try stream_url("http://127.0.0.1:${port}/down.ts", "", "", { => true }, { _ => true })
             std.tasks.Task.join_ok(move srv)
@@ -178,12 +163,9 @@ test "fetch_url sends a desktop User-Agent when the source names none" {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
-        let raw_fd = listener.borrow().raw_fd()
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                serve_expecting(fd, "User-Agent: ${DEFAULT_USER_AGENT}\r\n")
-                let _ = std.os.into_raw(move fd)
+                serve_expecting(listener, "User-Agent: ${DEFAULT_USER_AGENT}\r\n")
             }
             let res = try fetch_url("http://127.0.0.1:${port}/p.m3u", RequestOpts { timeout_secs: 5.0 }, { => true })
             std.tasks.Task.join_ok(move srv)
@@ -208,13 +190,10 @@ test "stream_url follows a redirect to a slow server instead of failing with the
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
-        let raw_fd = listener.borrow().raw_fd()
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                serve_after(fd, 0, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:${port}/edge.ts\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                serve_after(fd, 300, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA")
-                let _ = std.os.into_raw(move fd)
+                serve_after(listener, 0, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:${port}/edge.ts\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                serve_after(listener, 300, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA")
             }
             let got = std.bytes.Bytes.new()
             let res = try stream_url("http://127.0.0.1:${port}/live.ts", "", "", { => true }, { chunk =>
@@ -244,12 +223,9 @@ test "stream_url hands over a live stream's bytes as they arrive" {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
-        let raw_fd = listener.borrow().raw_fd()
         scope {
             let srv = fork {
-                let fd = std.os.from_raw(raw_fd)
-                serve_live_start(fd, 3000)
-                let _ = std.os.into_raw(move fd)
+                serve_live_start(listener, 3000)
             }
             let began = std.time.wall_ns()
             let waited_ms: i64 = 0

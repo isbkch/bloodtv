@@ -3,6 +3,7 @@ namespace bloodtv.cov
 
 pub fn main() -> u8 needs { std.sys.Host } {
     provide {
+        std.os.Libc,
         std.tasks.PoolTasks,
         ui.WindowHost,
         bloodtv.relay.Sock,
@@ -229,17 +230,14 @@ priv fn run_sources_suite() needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks,
     let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return }
     defer std.sys.Net.close_quiet(move listener)
     let port = (try std.sys.Net.local_port(listener)).ok() ?? 0
-    let raw_fd = listener.borrow().raw_fd()
 
     scope {
         let srv = fork {
-            let fd = std.os.from_raw(raw_fd)
-            serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nHELLO")
-            serve_once(fd, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n01234567890123456789")
-            serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 6\r\nConnection: close\r\n\r\nSTREAM")
-            serve_once(fd, "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            let _ = std.os.into_raw(move fd)
+            serve_once(listener, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nHELLO")
+            serve_once(listener, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            serve_once(listener, "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n01234567890123456789")
+            serve_once(listener, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 6\r\nConnection: close\r\n\r\nSTREAM")
+            serve_once(listener, "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         }
         let r1 = try bloodtv.sources.fetch_url("http://127.0.0.1:${port}/ok", bloodtv.sources.RequestOpts { user_agent: "UA", referrer: "https://r/", timeout_secs: 5.0 }, { => true })
         assert r1 is .Ok(_)
@@ -311,14 +309,13 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
     let ch1 = std.sync.Channel.new<bloodtv.relay.Relay>(2)
     defer std.sync.Channel.close_drain(move ch1, { move r => r.release() })
     send_rel(ch1, r_loc.share())
-    let raw1 = l_loc.borrow().raw_fd()
     ch1.with_receiver { given =>
         scope {
             let t = fork {
                 let rx = given.share()
                 defer std.sync.Receiver.release(move rx)
                 if move (try rx.recv()).ok() is .Some(r) {
-                    let fd = std.os.from_raw(raw1); r.serve_local_only(fd); let _ = std.os.into_raw(move fd); r.release()
+                    r.serve_local_only(l_loc); r.release()
                 }
             }
             let _ = http_raw(r_loc.port, "GET", p_loc)
@@ -339,7 +336,6 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
     defer std.sys.Net.close_quiet(move up_l)
     let up_port = (try std.sys.Net.local_port(up_l)).ok() ?? 0
     let _ = try std.sys.Net.set_nonblocking(up_l, true)
-    let up_raw = up_l.borrow().raw_fd()
     let up_stop = Shared.new_atomic(false)
     defer Shared.release_atomic(move up_stop)
 
@@ -355,17 +351,15 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
     defer std.sync.Channel.close_drain(move ch2, { move r => r.release() })
     send_rel(ch2, relay.share())
     send_rel(ch2, relay.share())
-    let r_raw = r_l.borrow().raw_fd()
 
     ch2.with_receiver { given =>
         scope {
             let up_t = fork {
                 let st = up_stop.share()
-                let fd = std.os.from_raw(up_raw)
                 let ts_b = make_ts_stream()
                 loop {
                     if st.with({ s => s.load(.Acquire) }) { break }
-                    match (try std.sys.Net.accept_nonblocking(fd)) {
+                    match (try std.sys.Net.accept_nonblocking(up_l)) {
                         .Ok(c) => {
                             let _ = try std.sys.Net.set_nonblocking(c, false)
                             let req = std.bytes.Bytes.with_capacity(512)
@@ -391,14 +385,13 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
                         .Err(_) => std.time.sleep(std.time.millis(5))
                     }
                 }
-                let _ = std.os.into_raw(move fd)
                 Shared.release_atomic(move st)
             }
             let http_t = fork {
                 let rx = given.share()
                 defer std.sync.Receiver.release(move rx)
                 if move (try rx.recv()).ok() is .Some(r) {
-                    let fd = std.os.from_raw(r_raw); r.serve(fd); let _ = std.os.into_raw(move fd); r.release()
+                    r.serve(r_l); r.release()
                 }
             }
             let pump_t = fork {
@@ -438,7 +431,6 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
     if move open_sync is .Some((ss, s_fd)) {
         defer { ss.stop(); ss.release(); std.sys.Net.close_quiet(move s_fd) }
         let _ = ss.sync_url()
-        let s_raw = s_fd.borrow().raw_fd()
         let sch = std.sync.Channel.new<bloodtv.relay.SyncServer>(2)
         defer std.sync.Channel.close_drain(move sch, { move s => s.release() })
         match sch.send(ss.share()) { .Ok(_) => {}, .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
@@ -448,9 +440,7 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
                     let rx = given.share()
                     defer std.sync.Receiver.release(move rx)
                     if move (try rx.recv()).ok() is .Some(s) {
-                        let fd = std.os.from_raw(s_raw)
-                        s.serve(fd)
-                        let _ = std.os.into_raw(move fd)
+                        s.serve(s_fd)
                         s.release()
                     }
                 }
@@ -491,7 +481,7 @@ priv fn run_mpv_ipc_suite() {
 
 /// Every MpvPlayer path against a stand-in mpv: a Unix socket that accepts the connection and
 /// never answers, with mpv's lines fed in by hand. Needs no mpv, so it runs on macOS too.
-priv fn run_mpv_against_stand_in() needs { std.sys.Host } {
+priv fn run_mpv_against_stand_in() needs { std.sys.Host, std.os.Libc } {
     let path = "/tmp/bloodtv-cov-stand-in-${std.sys.Process.pid()}.sock"
     let _ = try std.sys.Fs.remove(path)
     let made: Option<std.os.Fd> = try std.sys.Unix.listen(path, 4)
@@ -523,7 +513,7 @@ priv fn run_mpv_against_stand_in() needs { std.sys.Host } {
 }
 
 /// Linux mpv player and the platform Player; the live part needs mpv on PATH.
-priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, bloodtv.player.Mf, mackit.base.Cf } {
+priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, bloodtv.player.Mf, mackit.base.Cf, std.os.Libc } {
     let cfg = bloodtv.player.MpvConfig { headless: true, socket_path: "/tmp/bloodtv-cov-${std.sys.Process.pid()}.sock" }
     let _ = bloodtv.player.mpv_socket_path(bloodtv.player.MpvConfig {})
     let _ = bloodtv.player.mpv_may_open("av://lavfi:x", false)
@@ -889,12 +879,14 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     }
     let _ = bloodtv.load_playlist_cache(old_db, "k")
 
+    // An unreadable library is set aside before the session starts
+    let _ = try std.sys.write_text(std.path.join(cov_support, "library.json"), "{\"volume\":\"loud\"}")
     let _ = bloodtv.run_gui_with(.Some(m3u_file), move script, .Some(cov_support))
 }
 
 
 priv fn run_core_ffi_suite() {
-    assert bloodtv.core_ffi.version_str() == "0.9.0"
+    assert bloodtv.core_ffi.version_str() == "0.10.0"
     let _ = bloodtv.core_ffi.sample_channels_json()
     let m3u = "#EXTM3U url-tvg=\"https://epg.example/guide.xml\"\n#EXTINF:-1 tvg-id=\"ch1\" group-title=\"News\",Channel 1\nhttp://tv.example/1.ts\n"
     let _ = bloodtv.core_ffi.parse_m3u_json_str(m3u)

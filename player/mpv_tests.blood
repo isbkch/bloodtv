@@ -15,7 +15,7 @@ priv fn test_cfg(dir: str, name: str) -> MpvConfig {
 }
 
 /// mpv's process id, which arrives as an event some time after `open`. 0 if it doesn't within 5 seconds.
-priv fn wait_for_pid(mut p: MpvPlayer) -> u64 needs { std.sys.Host } {
+priv fn wait_for_pid(mut p: MpvPlayer) -> u64 needs { std.sys.Host, std.os.Libc } {
     for _ in 0..250u64 {
         p.tend()
         if p.pid() != 0 { break }
@@ -25,7 +25,7 @@ priv fn wait_for_pid(mut p: MpvPlayer) -> u64 needs { std.sys.Host } {
 }
 
 /// Tends `p` until its state matches `want` (by variant), for at most `ms` milliseconds.
-priv fn wait_for(mut p: MpvPlayer, want: str, ms: u64) -> bool needs { std.sys.Host } {
+priv fn wait_for(mut p: MpvPlayer, want: str, ms: u64) -> bool needs { std.sys.Host, std.os.Libc } {
     let steps = ms / 20
     for _ in 0..steps {
         p.tend()
@@ -45,7 +45,7 @@ priv fn wait_for(mut p: MpvPlayer, want: str, ms: u64) -> bool needs { std.sys.H
 }
 
 test "mpv plays a lavfi source headless and reports Playing then Paused" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }
@@ -62,7 +62,7 @@ test "mpv plays a lavfi source headless and reports Playing then Paused" {
 }
 
 test "missing mpv binary yields a readable error, not a crash" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }
@@ -74,7 +74,7 @@ test "missing mpv binary yields a readable error, not a crash" {
 }
 
 test "killing mpv surfaces Failed(mpv closed) and the next open respawns" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }
@@ -102,7 +102,7 @@ test "killing mpv surfaces Failed(mpv closed) and the next open respawns" {
 }
 
 test "a dead URL surfaces Failed with mpv's reason" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }
@@ -117,7 +117,7 @@ test "a dead URL surfaces Failed with mpv's reason" {
 }
 
 test "rapid zapping keeps one mpv process and plays the last source" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }
@@ -148,7 +148,7 @@ test "rapid zapping keeps one mpv process and plays the last source" {
 }
 
 test "quit ends the mpv process" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }
@@ -188,17 +188,14 @@ priv fn mpv_request_has(listener: std.os.Fd, want: str) -> bool needs { std.sys.
     text.contains(want)
 }
 
-priv fn mpv_sends_header(dir: str, sock: str, user_agent: str, want: str) -> bool needs { std.sys.Host, std.tasks.Tasks } {
+priv fn mpv_sends_header(dir: str, sock: str, user_agent: str, want: str) -> bool needs { std.sys.Host, std.tasks.Tasks, std.os.Libc } {
     let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return false }
     defer std.sys.Net.close_quiet(move listener)
     let port = (try std.sys.Net.local_port(listener)).ok() ?? 0
-    let raw_fd = listener.borrow().raw_fd()
     let seen = false
     scope {
         let srv = fork {
-            let fd = std.os.from_raw(raw_fd)
-            let ok = mpv_request_has(fd, want)
-            let _ = std.os.into_raw(move fd)
+            let ok = mpv_request_has(listener, want)
             ok
         }
         if move MpvPlayer.open("http://127.0.0.1:${port}/live.ts", user_agent, "", 1.0, false, test_cfg(dir, sock)) is .Ok(p) {
@@ -212,7 +209,7 @@ priv fn mpv_sends_header(dir: str, sock: str, user_agent: str, want: str) -> boo
 }
 
 test "mpv sends the channel's User-Agent intact, commas included" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }
@@ -221,7 +218,7 @@ test "mpv sends the channel's User-Agent intact, commas included" {
 }
 
 test "mpv sends a desktop User-Agent when the channel names none" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }
@@ -230,7 +227,7 @@ test "mpv sends a desktop User-Agent when the channel names none" {
 }
 
 test "a channel mpv may not open stops the one still playing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
         defer { let _ = try dir.close() }

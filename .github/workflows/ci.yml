@@ -183,11 +183,22 @@ jobs:
           set -euo pipefail
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses >/dev/null || true
-          "$sdkmanager" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.1.12297006" \
-            "cmake;3.22.1"
+          # A download sometimes arrives corrupted, so try up to three times.
+          for attempt in 1 2 3; do
+            if "$sdkmanager" \
+              "platforms;android-35" \
+              "build-tools;35.0.0" \
+              "ndk;27.1.12297006" \
+              "cmake;3.22.1"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Could not install the Android SDK packages after 3 attempts"
+              exit 1
+            fi
+            echo "::warning::Android SDK install failed (attempt $attempt of 3), retrying"
+            sleep 10
+          done
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
 
       - name: Setup Blood

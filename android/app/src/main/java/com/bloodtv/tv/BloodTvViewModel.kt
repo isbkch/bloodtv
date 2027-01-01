@@ -62,7 +62,7 @@ enum class NavSection {
 }
 
 data class BloodTvUiState(
-    val coreVersion: String = "0.9.0",
+    val coreVersion: String = "0.10.0",
     val channels: List<Channel> = emptyList(),
     val groups: List<GroupCount> = emptyList(),
     val visibleIndices: List<Int> = emptyList(),
@@ -119,7 +119,7 @@ class BloodTvViewModel @JvmOverloads constructor(
     private var importJob: Job? = null
 
     init {
-        val ver = runCatching { NativeCore.version() }.getOrDefault("0.9.0")
+        val ver = runCatching { NativeCore.version() }.getOrDefault("0.10.0")
         val savedFavs = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
         val savedSources = loadSavedSources()
         localPlaylists.keepOnly(savedSources.filter { it.isFile }.map { it.location }.toSet())

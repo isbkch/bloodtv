@@ -1,0 +1,75 @@
+/// Replies from providers and GitHub that aren't what the documentation promises.
+namespace bloodtv.core
+
+priv fn login() -> XtreamConfig { XtreamConfig { server: "http://p", username: "u", password: "w" } }
+
+test "an Xtream reply that is not a list gives nothing" {
+    // An expired account gets the first one for every action, with status 200.
+    for raw in ["{\"user_info\":{\"auth\":0}}", "", "null", "false", "<html>Blocked</html>", "[", "\"x\""] {
+        assert parse_xtream_live(login(), raw, Map.new()).is_empty()
+        assert parse_xtream_vod(login(), raw, Map.new()).is_empty()
+        assert parse_xtream_series(raw, Map.new()).is_empty()
+        assert parse_xtream_categories(raw).len() == 0
+        let info = parse_xtream_series_info(login(), "7", raw)
+        assert info == SeriesInfo { series_id: "7" }
+    }
+}
+
+test "one bad entry in an Xtream list does not lose the others" {
+    let raw = "[null,5,\"x\",[],{},{\"stream_id\":null,\"name\":\"No id\"},{\"stream_id\":0,\"name\":null,\"category_id\":null,\"epg_channel_id\":null,\"stream_icon\":null},{\"stream_id\":\" 8 \",\"name\":\" News \"}]"
+    let live = parse_xtream_live(login(), raw, Map.new())
+    assert live.len() == 2
+    assert live[0] == Channel { id: "0", name: "Channel 0", url: "http://p/live/u/w/0.ts", group: "Live TV" }
+    assert live[1] == Channel { id: "8", name: "News", url: "http://p/live/u/w/8.ts", group: "Live TV" }
+
+    let films = parse_xtream_vod(login(), raw, Map.new())
+    assert films.len() == 2 && films[0].name == "Movie 0" && films[0].url == "http://p/movie/u/w/0.mp4" && films[0].group == "Movies"
+
+    let series = parse_xtream_series(raw.replace("stream_id", "series_id"), Map.new())
+    assert series.len() == 2 && series[0].name == "Series 0" && series[1].series_id == "8"
+
+    let cats = parse_xtream_categories("[null,{\"category_id\":\"1\"},{\"category_name\":\"No id\"},{\"category_id\":2,\"category_name\":\"Two\"}]")
+    assert cats.len() == 1 && cats.get_cloned("2") == .Some("Two")
+}
+
+test "series episodes fall back on their place in the list, and sort by season and number" {
+    let raw = "{\"info\":{\"name\":\"S\",\"cover\":\"c.jpg\"},\"episodes\":{\"10\":[{\"id\":\"x\",\"title\":\"Ten\"}],\"2\":[{\"id\":\"b\",\"episode_num\":\"2\"},{\"title\":\"no id\"},{\"id\":\"a\",\"episode_num\":1,\"info\":{\"movie_image\":\"own.jpg\",\"duration_secs\":\"61\"}}],\"3\":[{\"title\":\"no id\"}],\"4\":{}}}"
+    let info = parse_xtream_series_info(login(), "7", raw)
+    // Seasons sort as numbers, and one without a playable episode isn't offered.
+    assert info.seasons == [2, 10]
+    let ids: Vec<str> = []
+    for e in info.episodes { ids.push("${e.season}.${e.episode_num}${e.id}") }
+    assert ids == ["2.1a", "2.2b", "10.1x"]
+    assert info.episodes[0].cover == "own.jpg" && info.episodes[0].duration_secs == 61
+    assert info.episodes[1].cover == "c.jpg" && info.episodes[1].title == "Episode 2"
+}
+
+priv fn release_with(digest: str) -> str {
+    "{\"tag_name\":\"v1.2.3\",\"assets\":[{\"name\":\"a-macos-arm64.zip\",\"browser_download_url\":\"u\"${digest}}]}"
+}
+
+test "only a digest that is SHA-256 is used to check an update" {
+    for (json, want) in [
+        (release_with(",\"digest\":\"sha256:ab\""), "ab")
+        (release_with(",\"digest\":\"sha512:ab\""), "")
+        (release_with(",\"digest\":null"), "")
+        (release_with(""), "")
+    ] {
+        assert parse_release_json(json, MAC_ASSET_SUFFIX) is .Some(info) && info.download_url == "u" && info.sha256 == want
+    }
+}
+
+test "a release for other systems only offers no Mac download" {
+    let raw = "{\"tag_name\":\"v1.2.3\",\"assets\":[{\"name\":\"BloodTV-1.2.3-windows-x86_64.zip\",\"browser_download_url\":\"w\"},{\"name\":\"BloodTV-1.2.3-macos-arm64.zip.sig\",\"browser_download_url\":\"s\"},{\"browser_download_url\":\"n\"}]}"
+    assert parse_release_json(raw, MAC_ASSET_SUFFIX) == .Some(UpdateInfo { version: "1.2.3" })
+    assert parse_release_json("{\"tag_name\":\"v1.2.3\",\"assets\":null}", MAC_ASSET_SUFFIX) == .Some(UpdateInfo { version: "1.2.3" })
+}
+
+test "a version that isn't three plain numbers is never an update" {
+    for odd in ["", "v", "1.2", "1.2.3.4", "1.2.x", "1..3", "vv1.2.3", "-1.2.3", "1.2.3-rc1", "99999999999999999999.0.0", "nightly"] {
+        assert parse_version(odd) is .None
+        assert !is_newer_version(odd, "0.0.1") && !is_newer_version("9.9.9", odd)
+        assert parse_release_json("{\"tag_name\":\"${odd}\",\"assets\":[]}", MAC_ASSET_SUFFIX) is .None
+    }
+    assert parse_version(" v1.2.3 ") == .Some((1, 2, 3))
+}
