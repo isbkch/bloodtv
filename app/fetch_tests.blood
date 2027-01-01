@@ -13,10 +13,9 @@ priv fn text_reply(path: str, body: str) -> Canned { Canned { path: path.clone()
 
 /// Answers until `stop`, noting each path asked for. It never waits for a client, so a fetch that isn't made can't hang
 /// the test.
-priv fn run_provider(raw_fd: i32, replies: [Canned], asked: Shared<Mutex<Vec<str>>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
-    let fd = std.os.from_raw(raw_fd)
+priv fn run_provider(listener: std.os.Fd, replies: [Canned], asked: Shared<Mutex<Vec<str>>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
     while !stop.with({ s => s.load(.Acquire) }) {
-        let .Ok(c) = try std.sys.Net.accept_nonblocking(fd) else {
+        let .Ok(c) = try std.sys.Net.accept_nonblocking(listener) else {
             std.time.sleep(std.time.millis(3))
             continue
         }
@@ -43,7 +42,6 @@ priv fn run_provider(raw_fd: i32, replies: [Canned], asked: Shared<Mutex<Vec<str
         if !body.is_empty() { let _ = try std.sys.Net.send(c, body) }
         std.sys.Net.close_quiet(move c)
     }
-    let _ = std.os.into_raw(move fd)
 }
 
 /// Waits for `want` results. The limit only matters when something is broken, so it leaves room for a busy machine.
@@ -60,7 +58,6 @@ priv fn fetch_from(replies: [Canned], cache_db: str, jobs: (str) -> Vec<FetchJob
     let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return ([], []) }
     defer std.sys.Net.close_quiet(move listener)
     let _ = try std.sys.Net.set_nonblocking(listener, true)
-    let raw_fd = listener.borrow().raw_fd()
     let todo = jobs("http://127.0.0.1:${(try std.sys.Net.local_port(listener)).ok() ?? 0}")
     let want = todo.len()
 
@@ -76,7 +73,7 @@ priv fn fetch_from(replies: [Canned], cache_db: str, jobs: (str) -> Vec<FetchJob
         let provider = fork {
             let log = asked.share()
             let st = stop.share()
-            run_provider(raw_fd, replies, log, st)
+            run_provider(listener, replies, log, st)
             Shared.release_mutex(move log)
             Shared.release_atomic(move st)
         }
@@ -102,7 +99,6 @@ priv fn guides_from(replies: [Canned], cache_db: str, jobs: (str) -> Vec<str>) -
     let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return [] }
     defer std.sys.Net.close_quiet(move listener)
     let _ = try std.sys.Net.set_nonblocking(listener, true)
-    let raw_fd = listener.borrow().raw_fd()
     let todo = jobs("http://127.0.0.1:${(try std.sys.Net.local_port(listener)).ok() ?? 0}")
     let want = todo.len()
 
@@ -118,7 +114,7 @@ priv fn guides_from(replies: [Canned], cache_db: str, jobs: (str) -> Vec<str>) -
         let provider = fork {
             let log = asked.share()
             let st = stop.share()
-            run_provider(raw_fd, replies, log, st)
+            run_provider(listener, replies, log, st)
             Shared.release_mutex(move log)
             Shared.release_atomic(move st)
         }

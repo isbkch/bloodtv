@@ -2,7 +2,7 @@
 /// macOS media keys, floating video, stall auto-recovery, and headless `look` renderer.
 namespace bloodtv
 
-pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
+pub bundle Runtime = { std.sys.Host, std.os.Libc, std.tasks.Tasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
 
 priv enum FetchJob {
     M3uUrl(str, str, str)
@@ -170,8 +170,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     let relay_ch = std.sync.Channel.new<bloodtv.relay.Relay>(4)
     send_relay(relay_ch, relay.share())
     send_relay(relay_ch, relay.share())
-    let raw_listener = listener.borrow().raw_fd()
-    let sync_ch = std.sync.Channel.new<(bloodtv.relay.SyncServer, i32)>(4)
+    let sync_ch = std.sync.Channel.new<(bloodtv.relay.SyncServer, std.os.Fd)>(4)
 
     let status: u8 = relay_ch.with_receiver { given =>
         let code: u8 = 0
@@ -182,9 +181,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
                     defer std.sync.Receiver.release(move rx)
                     let got: Option<bloodtv.relay.Relay> = (try rx.recv()).ok()
                     if move got is .Some(r_http) {
-                        let fd = std.os.from_raw(raw_listener)
-                        r_http.serve(fd)
-                        let _ = std.os.into_raw(move fd)
+                        r_http.serve(listener)
                         r_http.release()
                     }
                 }
@@ -207,8 +204,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
                     loop {
                         if stop.with({ c => c.load(.Acquire) }) { break }
                         match rx.try_recv() {
-                            .Ok((srv, raw_fd)) => {
-                                let fd = std.os.from_raw(raw_fd)
+                            .Ok((srv, fd)) => {
                                 srv.serve(fd)
                                 std.sys.Net.close_quiet(move fd)
                                 srv.release()
@@ -273,10 +269,9 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
 
     std.sync.Channel.close_drain(move relay_ch, { move r => r.release() })
     std.sync.Channel.close_drain(move sync_ch, { move pair =>
-        let (srv, raw_fd) = move pair
+        let (srv, fd) = move pair
         srv.stop()
         srv.release()
-        let fd = std.os.from_raw(raw_fd)
         std.sys.Net.close_quiet(move fd)
     })
     Shared.release_mutex(move fetch_jobs)
@@ -532,7 +527,7 @@ priv fn run_logo_fetcher(
 priv fn window_loop(
     mut a: App,
     relay: bloodtv.relay.Relay,
-    sync_ch: std.sync.Channel<(bloodtv.relay.SyncServer, i32)>,
+    sync_ch: std.sync.Channel<(bloodtv.relay.SyncServer, std.os.Fd)>,
     fetch_jobs: Shared<Mutex<Vec<FetchJob>>>,
     inbox: Shared<Mutex<Vec<FetchResult>>>,
     epg_jobs: Shared<Mutex<Vec<str>>>,
@@ -911,20 +906,17 @@ priv fn window_loop(
                             a.sync_qr = uploaded
                         }
                         sync_srv.push_linear(srv.share())
-                        let raw_fd = std.os.into_raw(move fd)
-                        match sync_ch.send((move srv, raw_fd)) {
+                        match sync_ch.send((move srv, move fd)) {
                             .Ok(_) => {}
                             .Err(.Full { item }) => {
                                 let (s2, fd2) = move item
                                 s2.stop(); s2.release()
-                                let f2 = std.os.from_raw(fd2)
-                                std.sys.Net.close_quiet(move f2)
+                                std.sys.Net.close_quiet(move fd2)
                             }
                             .Err(.Closed { item }) => {
                                 let (s2, fd2) = move item
                                 s2.stop(); s2.release()
-                                let f2 = std.os.from_raw(fd2)
-                                std.sys.Net.close_quiet(move f2)
+                                std.sys.Net.close_quiet(move fd2)
                             }
                         }
                     } else {
@@ -1327,7 +1319,7 @@ priv fn detach_plane(mut screen: Screen) needs { bloodtv.window.Layers, mackit.b
     }
 }
 
-priv fn clear_playback(mut a: App, mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, std.sys.Net } {
+priv fn clear_playback(mut a: App, mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, std.sys.Net, std.os.Libc } {
     close_player_only(mut screen, relay)
     a.watching = .None
     a.floating = false
@@ -1336,7 +1328,7 @@ priv fn clear_playback(mut a: App, mut screen: Screen, relay: bloodtv.relay.Rela
     screen.last_now_playing = ""
 }
 
-priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.Layers, mackit.base.Cf, std.sys.Net } {
+priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.Layers, mackit.base.Cf, std.sys.Net, std.os.Libc } {
     relay.set_remote(false)
     detach_plane(mut screen)
     screen.video_hwnd = 0
@@ -1348,7 +1340,7 @@ priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs 
     relay.stop_stream()
 }
 
-priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, std.sys.Net, std.sys.Clock } {
+priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, std.sys.Net, std.sys.Clock, std.os.Libc } {
     if !screen.player.is_empty() { screen.player[0].quit() }
     close_player_only(mut screen, relay)
     if screen.media_keys is .Some(mk) {

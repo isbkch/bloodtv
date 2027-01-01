@@ -1,5 +1,5 @@
 /// BloodTV: a native macOS IPTV player in Blood, powered by AVFoundation and a local MPEG-TS to HLS relay.
 Workspace {
     members: ["core", "core_ffi", "sources", "relay", "player", "window", "app", "program", "tools/cov", "tools/bench"]
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
 }

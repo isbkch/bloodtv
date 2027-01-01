@@ -197,10 +197,9 @@ test "byte ranges parse and clip like a web server's" {
 
 /// A provider of `film` at any path: `/film*` honours Range, `/plain*` ignores it, and both refuse a request without
 /// the "FilmUA" User-Agent. `/list*` is a playlist with one file of each kind and another playlist.
-priv fn run_film_upstream(raw_fd: i32, film: [u8], stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
-    let fd = std.os.from_raw(raw_fd)
+priv fn run_film_upstream(listener: std.os.Fd, film: [u8], stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
     while !stop.with({ s => s.load(.Acquire) }) {
-        let .Ok(c) = try std.sys.Net.accept_nonblocking(fd) else {
+        let .Ok(c) = try std.sys.Net.accept_nonblocking(listener) else {
             std.time.sleep(std.time.millis(3))
             continue
         }
@@ -234,7 +233,6 @@ priv fn run_film_upstream(raw_fd: i32, film: [u8], stop: Shared<Atomic<bool>>) n
         }
         std.sys.Net.close_quiet(move c)
     }
-    let _ = std.os.into_raw(move fd)
 }
 
 /// Puts a film on and returns its path on the relay.
@@ -269,7 +267,6 @@ test "films and HLS files that need their own headers are relayed in the parts t
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up_port = std.sys.Net.local_port(up_listener)?
-        let up_raw = up_listener.borrow().raw_fd()
         let _ = try std.sys.Net.set_nonblocking(up_listener, true)
         let up_stop = Shared.new_atomic(false)
         defer Shared.release_atomic(move up_stop)
@@ -281,7 +278,6 @@ test "films and HLS files that need their own headers are relayed in the parts t
             std.sys.Net.close_quiet(move r_listener)
         }
         let port = relay.port
-        let r_raw = r_listener.borrow().raw_fd()
         let ch = std.sync.Channel.new<Relay>(4)
         defer std.sync.Channel.close_drain(move ch, { move r => r.release() })
         send_relay_ch(ch, relay.share())
@@ -290,16 +286,14 @@ test "films and HLS files that need their own headers are relayed in the parts t
             scope {
                 let up_task = fork {
                     let s = up_stop.share()
-                    run_film_upstream(up_raw, film, s)
+                    run_film_upstream(up_listener, film, s)
                     Shared.release_atomic(move s)
                 }
                 let http_task = fork {
                     let rx = given.share()
                     defer std.sync.Receiver.release(move rx)
                     if move (try rx.recv()).ok() is .Some(r) {
-                        let fd = std.os.from_raw(r_raw)
-                        r.serve(fd)
-                        let _ = std.os.into_raw(move fd)
+                        r.serve(r_listener)
                         r.release()
                     }
                 }
@@ -414,7 +408,6 @@ test "relay serves live.m3u8, seg-1.ts, HEAD, 404, 405 over loopback HTTP" {
             std.sys.Net.close_quiet(move listener)
         }
         let port = relay.port
-        let raw_fd = listener.borrow().raw_fd()
 
         let ts_ch = bloodtv.core.Channel { name: "Live TS", url: "http://iptv.example/live/1.ts" }
         let (m3u8_url, _) = relay.prepare(ts_ch)
@@ -437,9 +430,7 @@ test "relay serves live.m3u8, seg-1.ts, HEAD, 404, 405 over loopback HTTP" {
                     let rx = given.share()
                     defer std.sync.Receiver.release(move rx)
                     if move (try rx.recv()).ok() is .Some(r) {
-                        let fd = std.os.from_raw(raw_fd)
-                        r.serve_local_only(fd)
-                        let _ = std.os.into_raw(move fd)
+                        r.serve_local_only(listener)
                         r.release()
                     }
                 }
@@ -474,7 +465,6 @@ test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up_port = std.sys.Net.local_port(up_listener)?
-        let up_raw = up_listener.borrow().raw_fd()
         let up_stop = Shared.new_atomic(false)
         defer Shared.release_atomic(move up_stop)
         let _ = try std.sys.Net.set_nonblocking(up_listener, true)
@@ -486,7 +476,6 @@ test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
             std.sys.Net.close_quiet(move r_listener)
         }
         let r_port = relay.port
-        let r_raw = r_listener.borrow().raw_fd()
 
         let ch = std.sync.Channel.new<Relay>(4)
         defer std.sync.Channel.close_drain(move ch, { move r => r.release() })
@@ -497,11 +486,10 @@ test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
             scope {
                 let up_task = fork {
                     let stop = up_stop.share()
-                    let fd = std.os.from_raw(up_raw)
                     let ts_bytes = make_test_ts_stream()
                     loop {
                         if stop.with({ s => s.load(.Acquire) }) { break }
-                        match (try std.sys.Net.accept_nonblocking(fd)) {
+                        match (try std.sys.Net.accept_nonblocking(up_listener)) {
                             .Ok(c) => {
                                 let _ = try std.sys.Net.set_nonblocking(c, false)
                                 let req = std.bytes.Bytes.with_capacity(512)
@@ -528,7 +516,6 @@ test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
                             .Err(_) => std.time.sleep(std.time.millis(5))
                         }
                     }
-                    let _ = std.os.into_raw(move fd)
                     Shared.release_atomic(move stop)
                 }
 
@@ -536,9 +523,7 @@ test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
                     let rx = given.share()
                     defer std.sync.Receiver.release(move rx)
                     if move (try rx.recv()).ok() is .Some(r) {
-                        let fd = std.os.from_raw(r_raw)
-                        r.serve(fd)
-                        let _ = std.os.into_raw(move fd)
+                        r.serve(r_listener)
                         r.release()
                     }
                 }
@@ -619,7 +604,6 @@ priv fn with_sync_server(payload: str, body: (SyncServer) -> ()) needs { std.sys
         srv.release()
         std.sys.Net.close_quiet(move listener)
     }
-    let raw_fd = listener.borrow().raw_fd()
     let ch = std.sync.Channel.new<SyncServer>(2)
     defer std.sync.Channel.close_drain(move ch, { move s => s.release() })
     match ch.send(srv.share()) { .Ok(_) => {}, .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
@@ -629,9 +613,7 @@ priv fn with_sync_server(payload: str, body: (SyncServer) -> ()) needs { std.sys
                 let rx = given.share()
                 defer std.sync.Receiver.release(move rx)
                 if move (try rx.recv()).ok() is .Some(s) {
-                    let fd = std.os.from_raw(raw_fd)
-                    s.serve(fd)
-                    let _ = std.os.into_raw(move fd)
+                    s.serve(listener)
                     s.release()
                 }
             }
@@ -708,24 +690,26 @@ test "SyncServer stops after ten wrong codes, and at once when a client sends th
     }
 }
 
-/// Connects, sends `text` and leaves the socket open, as a raw descriptor for `close_raw`.
-priv fn hold_client(port: u16, text: str) -> i32 needs { std.sys.Net } fails { std.sys.IoError } {
+/// Connects, sends `text` and leaves the socket open.
+priv fn hold_client(port: u16, text: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None)?
     if !text.is_empty() { let _ = try std.sys.Net.send(fd, std.bytes.of_str(text)) }
-    std.os.into_raw(move fd)
+    fd
 }
 
-priv fn close_raw(raw: i32) needs { std.sys.Net } {
-    std.sys.Net.close_quiet(std.os.from_raw(raw))
+/// Adds a client that `hold_client` connected to `held`, if it could connect.
+priv fn hold_open(mut held: Vec<std.os.Fd>, port: u16, text: str) needs { std.sys.Net } {
+    if move (try hold_client(port, text)).ok() is .Some(fd) { held.push_linear(move fd) }
 }
 
 test "SyncServer answers the TV while another client sends nothing, and stops at once" {
     provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
-        let held: Vec<i32> = []
+        let held = Vec.new_linear<std.os.Fd>()
+        defer held.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
         let stopping = std.time.Timer.start()
         // Larger than the socket buffers, so a client that doesn't read holds the reply up.
         with_sync_server("x".repeat(16_000_000)) { srv =>
-            for text in ["", "GET /k"] { held.push((try hold_client(srv.port, text)).ok() ?? -1) }
+            for text in ["", "GET /k"] { hold_open(mut held, srv.port, text) }
             let timer = std.time.Timer.start()
             assert http_get_raw(srv.port, "GET", "/key").starts_with("HTTP/1.1 200")
             assert timer.elapsed_ms() < 4000
@@ -735,31 +719,28 @@ test "SyncServer answers the TV while another client sends nothing, and stops at
             let path = bloodtv.core.sync_request_path(secret, server_key, srv.code) ?? ""
             assert http_get_body(srv.port, path).len() > 16_000_000
             // This one asks for the backup and never reads it.
-            held.push((try hold_client(srv.port, "GET ${path} HTTP/1.1\r\n\r\n")).ok() ?? -1)
+            hold_open(mut held, srv.port, "GET ${path} HTTP/1.1\r\n\r\n")
             std.time.sleep(std.time.millis(500))
             stopping = std.time.Timer.start()
         }?
         assert stopping.elapsed_ms() < 3000
         let timer = std.time.Timer.start()
         with_sync_server("{}") { srv =>
-            held.push((try hold_client(srv.port, "")).ok() ?? -1)
+            hold_open(mut held, srv.port, "")
             std.time.sleep(std.time.millis(50))
         }?
         assert timer.elapsed_ms() < 700
-        for raw in held {
-            assert raw >= 0
-            close_raw(raw)
-        }
+        assert held.len_linear() == 4
     }
 }
 
 test "SyncServer reads a request that arrives in two pieces" {
     provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
         with_sync_server("{}") { srv =>
-            let raw = (try hold_client(srv.port, "GET /k")).ok() ?? -1
-            assert raw >= 0
+            let client: Option<std.os.Fd> = try hold_client(srv.port, "GET /k")
+            assert client is .Some(_)
+            let .Some(fd) = move client else { return }
             std.time.sleep(std.time.millis(100))
-            let fd = std.os.from_raw(raw)
             let _ = try std.sys.Net.send(fd, std.bytes.of_str("ey HTTP/1.1\r\n\r\n"))
             let reply = std.bytes.Bytes.new()
             let _ = try std.sys.Net.recv_upto(fd, mut reply, 4096)
@@ -778,7 +759,6 @@ test "switching channels isolates stale generations from the new stream's bytes,
             std.sys.Net.close_quiet(move listener)
         }
         let port = relay.port
-        let raw_fd = listener.borrow().raw_fd()
         let ts = make_test_ts_stream()
 
         let (old_url, _) = relay.prepare(bloodtv.core.Channel { name: "Old", url: "http://iptv.example/live/1.ts" })
@@ -809,9 +789,7 @@ test "switching channels isolates stale generations from the new stream's bytes,
                     let rx = given.share()
                     defer std.sync.Receiver.release(move rx)
                     if move (try rx.recv()).ok() is .Some(r) {
-                        let fd = std.os.from_raw(raw_fd)
-                        r.serve_local_only(fd)
-                        let _ = std.os.into_raw(move fd)
+                        r.serve_local_only(listener)
                         r.release()
                     }
                 }
@@ -866,13 +844,12 @@ test "the pump gives up on failures in a row, not on drops over an evening" {
 /// An upstream that never ends a response: it logs `open <path>` per request and `close <path>` once the relay
 /// hangs up. `/down*` answers 503 at once, `/hang*` never answers, `/drop*` sends a stream and hangs up, and
 /// `/page*` sends a web page and hangs up.
-priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
-    let fd = std.os.from_raw(raw_fd)
+priv fn run_live_upstream(listener: std.os.Fd, log: Shared<Mutex<Vec<str>>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
     let ts = make_test_ts_stream()
-    let held: Vec<(i32, str)> = []
+    let held = Vec.new_linear<(std.os.Fd, str)>()
     loop {
         if stop.with({ s => s.load(.Acquire) }) { break }
-        if (try std.sys.Net.accept_nonblocking(fd)) is .Ok(c) {
+        if (try std.sys.Net.accept_nonblocking(listener)) is .Ok(c) {
             let _ = try std.sys.Net.set_nonblocking(c, false)
             let req = std.bytes.Bytes.with_capacity(512)
             let _ = try std.sys.Net.recv_upto(c, mut req, 2048)
@@ -895,12 +872,12 @@ priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Share
                     let _ = try std.sys.Net.send(c, ts.view_of())
                 }
                 let _ = try std.sys.Net.set_nonblocking(c, true)
-                held.push((std.os.into_raw(move c), path))
+                held.push_linear((move c, path))
             }
         }
-        let still: Vec<(i32, str)> = []
-        for (raw, path) in move held {
-            let c = std.os.from_raw(raw)
+        let still = Vec.new_linear<(std.os.Fd, str)>()
+        held.drain_with { move client =>
+            let (c, path) = move client
             let more = std.bytes.Bytes.new()
             // Windows hangs up with a reset rather than an orderly close.
             let hung_up = match (try std.sys.Net.recv_upto(c, mut more, 64)) {
@@ -911,17 +888,16 @@ priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Share
                 log.with_mutex { mut l => l.push("close ${path}") }
                 std.sys.Net.close_quiet(move c)
             } else {
-                still.push((std.os.into_raw(move c), path))
+                still.push_linear((move c, path))
             }
         }
-        held = still
+        held = move still
         std.time.sleep(std.time.millis(5))
     }
-    for (raw, _) in move held {
-        let c = std.os.from_raw(raw)
+    held.drain_with { move client =>
+        let (c, _) = move client
         std.sys.Net.close_quiet(move c)
     }
-    let _ = std.os.into_raw(move fd)
 }
 
 priv fn times_logged(log: Shared<Mutex<Vec<str>>>, line: str) -> u64 {
@@ -942,7 +918,6 @@ test "switching or stopping a channel hangs up its upstream connection and never
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up = "http://127.0.0.1:${std.sys.Net.local_port(up_listener)?}"
-        let up_raw = up_listener.borrow().raw_fd()
         let _ = try std.sys.Net.set_nonblocking(up_listener, true)
         let up_stop = Shared.new_atomic(false)
         defer Shared.release_atomic(move up_stop)
@@ -956,7 +931,6 @@ test "switching or stopping a channel hangs up its upstream connection and never
             std.sys.Net.close_quiet(move r_listener)
         }
         let r_port = relay.port
-        let r_raw = r_listener.borrow().raw_fd()
         let ch = std.sync.Channel.new<Relay>(4)
         defer std.sync.Channel.close_drain(move ch, { move r => r.release() })
         send_relay_ch(ch, relay.share())
@@ -967,7 +941,7 @@ test "switching or stopping a channel hangs up its upstream connection and never
                 let up_task = fork {
                     let l = log.share()
                     let s = up_stop.share()
-                    run_live_upstream(up_raw, l, s)
+                    run_live_upstream(up_listener, l, s)
                     Shared.release_mutex(move l)
                     Shared.release_atomic(move s)
                 }
@@ -975,9 +949,7 @@ test "switching or stopping a channel hangs up its upstream connection and never
                     let rx = given.share()
                     defer std.sync.Receiver.release(move rx)
                     if move (try rx.recv()).ok() is .Some(r) {
-                        let fd = std.os.from_raw(r_raw)
-                        r.serve(fd)
-                        let _ = std.os.into_raw(move fd)
+                        r.serve(r_listener)
                         r.release()
                     }
                 }
@@ -1043,7 +1015,6 @@ test "the pump reconnects after every drop, and gives up on a page that isn't a 
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up = "http://127.0.0.1:${std.sys.Net.local_port(up_listener)?}"
-        let up_raw = up_listener.borrow().raw_fd()
         let _ = try std.sys.Net.set_nonblocking(up_listener, true)
         let up_stop = Shared.new_atomic(false)
         defer Shared.release_atomic(move up_stop)
@@ -1064,7 +1035,7 @@ test "the pump reconnects after every drop, and gives up on a page that isn't a 
                 let up_task = fork {
                     let l = log.share()
                     let s = up_stop.share()
-                    run_live_upstream(up_raw, l, s)
+                    run_live_upstream(up_listener, l, s)
                     Shared.release_mutex(move l)
                     Shared.release_atomic(move s)
                 }
