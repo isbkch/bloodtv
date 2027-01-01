@@ -1,0 +1,9 @@
+# Blood Scanner findings we accept (the "scan" job in workflows/ci.yml). Each entry covers one rule in one
+# file, and stops working after its date: check that the reason still holds, then move the date.
+
+[[suppress]]
+rule = "UNSAFE_CODE"
+path = "core_ffi/ffi.blood"
+reason = "The C interface for Android returns malloc'd strings, which Blood can only write through raw pointers"
+owner = "isbkch"
+expires = "2027-12-31"

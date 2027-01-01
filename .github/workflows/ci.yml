@@ -50,6 +50,26 @@ jobs:
   #         fi
   #         echo "OK: only Apple system frameworks/libraries are linked."
 
+  # Reads the files and never runs them. Fails on a high or critical finding that blood-scan-accepted.toml does not list.
+  scan:
+    name: Blood Scanner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # agent_check would download HOL Guard (about 120 MB, alpha), whose findings never fail the job.
+      - name: Scan for secrets, unpinned dependencies, unsafe code & workflows
+        uses: hashgraph-online/blood-scanner@a2c68f07bcdee331dccb0f0f775c4a44af667569 # action-v0.20.2
+        with:
+          fail_on_severity: high
+          baseline: .github/blood-scan-accepted.toml
+          compare_with_base: true
+          agent_check: "off"
+
   linux:
     name: Linux (Check, Test, Coverage & Packages)
     runs-on: ubuntu-24.04
