@@ -257,7 +257,7 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
 }
 
 test "run_gui_with executes full headless window loop with relay, player, EPG, PiP, and persistence" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.DropHost, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
         defer { let _ = try dir.close() }
         let epg_file = dir.join("epg.xml")?
@@ -450,7 +450,7 @@ test "a stalled stream reconnects by itself twice, then waits for the user" {
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.DropHost, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-sqlite-cache-")?
         defer { let _ = try dir.close() }
         let db_path = dir.join("cache.db")?
@@ -969,4 +969,61 @@ priv fn click_menu(mut a: App, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell
         })
     }
     let _ = scene.step_outline_with(a, mut shell, ui.OutlineText {}, draw)
+}
+
+test "only playlist files are taken from a drop" {
+    assert is_playlist_file("/Users/me/My TV.m3u") && is_playlist_file("C:\\tv\\قنوات.M3U8")
+    assert !is_playlist_file("/tmp/photo.jpg") && !is_playlist_file("/tmp/m3u") && !is_playlist_file("")
+
+    let a = App.with_samples()
+    a.hear(.DropFiles(["/tmp/a.jpg", "/tmp/a.m3u", "/tmp/b.M3U8"]))
+    assert a.pending.len() == 1 && a.pending[0] == .AddFiles(["/tmp/a.m3u", "/tmp/b.M3U8"])
+    a.pending = []
+    a.hear(.DropFiles(["/tmp/a.jpg"]))
+    assert a.pending.is_empty() && a.notice == Text.OnlyPlaylistFiles.say(.En)
+}
+
+test "files are read before they are added, and the last one shows" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-drop-")?
+        defer { let _ = try dir.close() }
+        let cache = dir.join("cache.db")?
+        let one = dir.join("My TV قنوات.m3u")?
+        let two = dir.join("two.M3U8")?
+        let empty = dir.join("empty.m3u")?
+        let folder = dir.join("folder.m3u")?
+        std.sys.write_text(one, "#EXTM3U\n#EXTINF:-1,One\nhttp://h/1.ts\n")?
+        std.sys.write_text(two, "#EXTM3U x-tvg-url=\"http://h/epg.xml\"\n#EXTINF:-1,Two\nhttp://h/2.ts\n#EXTINF:-1,Three\nhttp://h/3.ts\n")?
+        std.sys.write_text(empty, "hello")?
+        std.sys.Fs.make_dir_all(folder)?
+
+        // The test streams are picked, a channel is playing, and the dialog for adding a source is open.
+        let a = App.with_samples()
+        a.hear(.LoadSamplePlaylist)
+        a.watching = .Some(Watching { channel: a.channels[0].clone(), visible_index: 0, play_url: "http://h/x", route_badge: "" })
+        a.hear(.OpenUrlDialog)
+        a.pending = []
+
+        // Nothing to add: everything stays as it was.
+        add_files(mut a, cache, [empty.clone()])
+        assert a.notice == Text.NoChannelsInFile("empty.m3u").say(.En)
+        add_files(mut a, cache, [folder.clone()])
+        assert a.notice == Text.CannotReadPlaylist(folder).say(.En)
+        assert a.library.playlists.is_empty() && a.samples && a.url_dialog_open && a.pending.is_empty()
+
+        add_files(mut a, cache, [one.clone(), two])
+        assert a.library.playlists.len() == 2 && a.library.playlists[0].name == "My TV قنوات.m3u" && a.library.playlists[0].is_file
+        assert a.library.active_playlist == 1 && a.active_playlist_name == "two.M3U8" && a.channels.len() == 2
+        assert a.is_watching() && !a.samples && !a.url_dialog_open && !a.loading_playlist
+        assert a.notice == Text.LoadedFromFile(2).say(.En)
+        assert a.pending == [.SaveLibrary, .LoadEpg("http://h/epg.xml")]
+        // The one that isn't shown opens from the cache.
+        assert load_playlist_cache(cache, playlist_cache_key_parts(one, "", false)) is .Some(kept) && kept.channels.len() == 1
+
+        // Again, next to a bad one: no second entry, its name stays, and the notice is about the bad one.
+        a.library.playlists[0].name = "Living Room"
+        add_files(mut a, cache, [empty.clone(), one])
+        assert a.library.playlists.len() == 2 && a.library.active_playlist == 0 && a.library.playlists[0].name == "Living Room"
+        assert a.active_playlist_name == "Living Room" && a.notice == Text.NoChannelsInFile("empty.m3u").say(.En)
+    }
 }

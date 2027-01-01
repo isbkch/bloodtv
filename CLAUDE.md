@@ -66,6 +66,8 @@ Video is an `AVPlayerLayer` view inserted below Blood's `UiMetalView` (`window/p
 
 `Player` (`player/player.blood`) hides the platform. On Linux, `.PlayChannel` skips `Relay.prepare`: `MpvPlayer.open` connects to mpv's JSON IPC socket (starting `mpv --idle` through `setsid -f` the first time) and sends `loadfile … replace` with the channel's User-Agent and Referer, so a channel change reuses the running mpv. `StopPlayback` and app exit call `Player.quit`; closing mpv's window surfaces `Failed("mpv closed")`, which returns to the guide. Networking (`sources/`) runs on libcurl through `curl_shim.c`.
 
+Dropping files on the window (`window/drop.blood`) works on macOS and Windows only: Blood's Linux window host turns drops away.
+
 ### Playback path (Windows)
 
 Windows uses the relay like macOS does: `Relay.prepare` picks the URL, and `WinPlayer` (`player/win.blood`, `mf_shim.c`) hands it to Media Foundation's media engine. Film files (`.mp4`, `.mkv`, …) are opened directly, over plain HTTP too. The picture goes into a DirectComposition tree of its own under Blood's transparent UI, on the same window.

@@ -261,6 +261,8 @@ pub enum Text {
     MpvFailed
     MediaPackMissing
     CannotReadPlaylist(str)
+    NoChannelsInFile(str)
+    OnlyPlaylistFiles
     NeedFilePicker
     CannotStartSync
     ExportedTo(str)
@@ -639,6 +641,8 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .MpvFailed => pick(l, "mpv did not start", "تعذّر تشغيل mpv", "mpv başlatılamadı")
         .MediaPackMissing => pick(l, "Install the Media Feature Pack in Windows Settings > Optional features to play channels", "ثبّت ${iso("Media Feature Pack")} من إعدادات Windows > الميزات الاختيارية لتشغيل القنوات", "Kanalları oynatmak için Windows Ayarları > İsteğe bağlı özellikler'den Media Feature Pack'i yükleyin")
         .CannotReadPlaylist(path) => pick(l, "Could not read playlist file: ${path}", "تعذّرت قراءة ملف قائمة التشغيل: ${iso(path)}", "Oynatma listesi dosyası okunamadı: ${path}")
+        .NoChannelsInFile(name) => pick(l, "No channels in ${name}", "لا توجد قنوات في ${iso(name)}", "${name} içinde kanal yok")
+        .OnlyPlaylistFiles => pick(l, "Drop .m3u or .m3u8 playlist files here", "أفلت هنا ملفات قوائم التشغيل ${iso(".m3u")} أو ${iso(".m3u8")}", "Buraya .m3u veya .m3u8 oynatma listesi dosyaları bırakın")
         .NeedFilePicker => pick(l, "Install zenity or kdialog to choose files, or type a path in + Source", "ثبّت zenity أو kdialog لاختيار الملفات، أو اكتب مسارًا في «+ مصدر»", "Dosya seçmek için zenity veya kdialog yükleyin ya da + Kaynak alanına bir yol yazın")
         .CannotStartSync => pick(l, "Could not start LAN sync server", "تعذّر تشغيل خادم المزامنة على الشبكة المحلية", "Yerel ağ eşitleme sunucusu başlatılamadı")
         .ExportedTo(name) => pick(l, "Exported backup to ${name}", "تم تصدير النسخة الاحتياطية إلى ${iso(name)}", "Yedek dışa aktarıldı: ${name}")

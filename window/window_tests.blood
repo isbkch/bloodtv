@@ -153,3 +153,118 @@ test "Windows helpers do nothing on other systems" {
         settle_float(1, 1)
     }
 }
+
+@target(os: "macos")
+pub shareable extern service DropTestHost {
+    @objc_class("NSPasteboard") fn c_board() -> mackit.base.Ref
+    @objc("pasteboardWithUniqueName") fn board(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("writeObjects:") fn write(board: mackit.base.Ref, items: mackit.base.Ref) -> u8
+    @objc("releaseGlobally") fn forget(board: mackit.base.Ref)
+    @objc("superview") fn superview(view: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @c_symbol("bloodtv_test_board") fn on_board() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> Option<mackit.base.Ref>>
+}
+
+/// What a drag in the test answers for `draggingPasteboard`: the board noted in its memory.
+@target(os: "macos")
+@c_fn("bloodtv_test_board")
+pub fn on_test_board(me: Option<mackit.base.Ref>, _sel: Option<mackit.base.Ref>) -> Option<mackit.base.Ref> needs { mackit.base.Cf, mackit.base.Runtime } {
+    mackit.base.ref_if(mackit.base.Runtime.memory(me?).number())
+}
+
+test "files dropped on a Mac window arrive once and in order" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { ui.WindowHost, AppKit, Layers, WinShell, DropHost, DropTestHost, mackit.base.Cf, mackit.base.Runtime } {
+        assert DropZone.open(0) is .None
+        let r = ui.app.Runner.open<PickerTestWin, PickerTestMsg>()
+        defer r.close()
+        let state = 0u8
+        let kind = ui.app.WindowKind.Standard { initial_size: ui.Size { w: 400.0, h: 300.0 }, visible: false }
+        let _ = r.next(
+            mut state,
+            { _s, mut sh =>
+                sh.window_with(.Main, "Drop Test", ui.app.WindowSpec { kind, theme: .Dark })
+                sh.every("done", std.time.millis(20), .Tick)
+            },
+            { _id, _s, mut _v => {} },
+            { mut _s, move _m, mut _c => {} },
+        )
+        let pool = mackit.base.Cf.push()
+        defer mackit.base.Cf.pop(pool)
+        let .Some(zone) = DropZone.open(r.window_handle(.Main)) else { assert false; return }
+        assert zone.poll().is_empty()
+
+        // Below the interface, which therefore still gets the clicks.
+        let .Some(root) = DropTestHost.superview(zone.view) else { assert false; return }
+        let .Some(metal_view) = find_metal_view(root) else { assert false; return }
+        let subviews = Layers.subviews(root)
+        let order: Vec<u64> = []
+        for i in 0..subviews.count() { order.push(subviews.at(i).address()) }
+        let .Some(mine) = order.find_index({ v => v == zone.view.address() }) else { assert false; return }
+        assert order.find_index({ v => v == metal_view.address() }) is .Some(ui_at) && mine < ui_at
+
+        let board = DropTestHost.board(DropTestHost.c_board())
+        let drag_class = mackit.base.class(c"BloodTvTestDrag", mackit.base.Runtime.c_object()) { made =>
+            made.answer(c"draggingPasteboard", c"@@:", DropTestHost.on_board())
+        }
+        let drag = drag_class.object(8)
+        defer mackit.base.Cf.release(drag)
+        mackit.base.Runtime.memory(drag).set_number(board.address())
+        assert on_drop_done(.Some(zone.view), .None, .Some(drag)) == 0
+
+        let files = mackit.base.list()
+        for path in ["/tmp/My TV.m3u", "/tmp/قنوات.m3u8"] { files.add(mackit.base.file_url(mackit.base.pooled(path))) }
+        // A web address is no file, even on the same board.
+        if mackit.base.url(mackit.base.pooled("https://example.com/a.m3u")) is .Some(web) { files.add(web) }
+        assert DropTestHost.write(board, files) != 0
+        assert on_drop_entered(.Some(zone.view), .None, .Some(drag)) == COPY
+        assert on_drop_done(.Some(zone.view), .None, .Some(drag)) == 1
+        assert on_drop_done(.Some(zone.view), .None, .Some(drag)) == 1
+        assert zone.poll() == ["/tmp/My TV.m3u", "/tmp/قنوات.m3u8", "/tmp/My TV.m3u", "/tmp/قنوات.m3u8"]
+        assert zone.poll().is_empty()
+        DropTestHost.forget(board)
+
+        let view = mackit.base.Cf.retain(zone.view)
+        defer mackit.base.Cf.release(view)
+        zone.close()
+        assert DropTestHost.superview(view) is .None
+    }
+}
+
+@target(os: "windows")
+pub shareable extern service WinDropTest {
+    fn window(ex: u32, class: std.ffi.CStr, title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, over: u64, menu: u64, app: u64, extra: u64) -> u64 = "CreateWindowExA"
+    fn close(hwnd: u64) -> i32 = "DestroyWindow"
+    fn memory(flags: u32, bytes: u64) -> u64 = "GlobalAlloc"
+    fn copy(to: u64, from: [u8]) -> u64 = "memcpy"
+    fn send(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 = "SendMessageW"
+}
+
+test "files dropped on a Windows window arrive once and in order" {
+    assert split_paths("C:\\My TV.m3u\nD:\\b.m3u8\n") == ["C:\\My TV.m3u", "D:\\b.m3u8"] && split_paths("").is_empty()
+    if !(std.os.target() is .Windows) { return }
+    provide { WinShell, WinDropTest } {
+        let hwnd = WinDropTest.window(0, c"STATIC", 0, 0, 0, 0, 100, 100, 0, 0, 0, 0)
+        assert hwnd != 0
+        WinShell.accept_drops(hwnd)
+        WinShell.accept_drops(hwnd)
+        assert windows_dropped().is_empty()
+        for paths in ["C:\\My TV.m3u\0D:\\\u{642}.m3u8\0\0", "C:\\c.m3u\0\0"] {
+            // A DROPFILES of 20 bytes: where the names start, a point, a flag, and whether they are UTF-16.
+            let bytes: Vec<u8> = Vec.filled(20, 0u8)
+            bytes[0] = 20
+            bytes[16] = 1
+            for ch in paths.chars() {
+                let code: u32 = ch
+                bytes.push((code & 0xFF).to_u8())
+                bytes.push((code >> 8).to_u8())
+            }
+            // Fixed memory is its own handle; the window frees it.
+            let drop = WinDropTest.memory(0, bytes.len())
+            let _ = WinDropTest.copy(drop, bytes)
+            let _ = WinDropTest.send(hwnd, 0x0233, drop, 0) // WM_DROPFILES
+        }
+        assert windows_dropped() == ["C:\\My TV.m3u", "D:\\\u{642}.m3u8", "C:\\c.m3u"]
+        assert windows_dropped().is_empty()
+        let _ = WinDropTest.close(hwnd)
+    }
+}
