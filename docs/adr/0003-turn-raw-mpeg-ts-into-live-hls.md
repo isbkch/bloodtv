@@ -16,7 +16,7 @@ Accepted. Used on macOS and, since `3fc1f49`, on Windows. Linux doesn't need it 
 
 ## Consequences
 
-- BloodTV owns stream problems a media library would normally hide. Radio without video, high bitrates and clock jumps each needed a fix.
+- BloodTV owns stream problems a media library would normally hide. Radio without video, high bitrates and clock jumps each needed a fix. So did DVB's AC-3 and E-AC-3: AVPlayer decodes them, but only under other stream types, so on macOS the segmenter changes the type in the PMT.
 - Playback can't start until the first segment is complete.
 - The most recent segments are held in memory.
 

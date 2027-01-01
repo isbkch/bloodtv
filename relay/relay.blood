@@ -169,6 +169,7 @@ pub fn Relay.prepare(r: Relay, ch: bloodtv.core.Channel) -> (str, str) needs { s
             pump_needed: is_ts
             connected: !is_ts
         }
+        st.segmenter.name_dolby = std.os.target() is .MacOs
     }
     let prefix = "http://${host}:${r.port}/s/${route_token(r, gen)}/${gen}"
     match kind {

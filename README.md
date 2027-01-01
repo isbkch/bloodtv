@@ -334,7 +334,8 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 - [x] **Mac → Android TV QR / LAN playlist sync** & JSON backup export/import (no typing long URLs with a TV remote)
 
 #### `v0.6.0` — Playback Hardening & Native Polish
-- [ ] **macOS `AudioToolbox` audio fallback** for MPEG-TS feeds using `MP2` / `AC3` / `DTS` (keeping zero external dylibs)
+- [x] **`MP2`, `AC-3` and `E-AC-3` sound in raw MPEG-TS channels on macOS**, including the way European (DVB) broadcasts label it
+- [ ] **`DTS` sound on macOS.** macOS has no DTS decoder, so these channels play without sound
 - [x] **MPEG-TS 33-bit PTS wrap-around & backoff reconnects** for 24/7 live streams (Mac and Android TV)
 - [x] **Android TV in-player Quick Channel Zap mini-guide** and emulator/device UI tests
 - [x] **Android TV local `.m3u` import** from USB or storage

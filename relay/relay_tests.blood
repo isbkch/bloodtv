@@ -460,6 +460,22 @@ test "relay serves live.m3u8, seg-1.ts, HEAD, 404, 405 over loopback HTTP" {
     }
 }
 
+test "the relay names DVB's AC-3 for Apple's player, on macOS only" {
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let (relay, listener) = Relay.open()?
+        defer { relay.release(); std.sys.Net.close_quiet(move listener) }
+        let _ = relay.prepare(bloodtv.core.Channel { name: "DVB", url: "http://iptv.example/live/1.ts" })
+        let ts = make_test_ts_stream()
+        // The sound joins the picture in the PMT, as private data with DVB's AC-3 descriptor.
+        let sound: [u8; 8] = [0x06, 0xE1, 0x01, 0xF0, 0x03, 0x6A, 0x01, 0x00]
+        ts[188 + 7] = 26
+        for i in 0..8u64 { ts[188 + 22 + i] = sound[i] }
+        relay.inject_ts(relay.current_gen(), ts.view_of())
+        let named = relay.state.with_mutex { st => st.segmenter.pmt_packet[22] }
+        assert named == (if std.os.target() is .MacOs { 0x81u8 } else { 0x06u8 })
+    }
+}
+
 test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
     provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?

@@ -18,6 +18,9 @@ pub const STREAM_TYPE_MPEG1_VIDEO: u8 = 0x01
 pub const STREAM_TYPE_MPEG2_VIDEO: u8 = 0x02
 pub const STREAM_TYPE_H264: u8 = 0x1B
 pub const STREAM_TYPE_HEVC: u8 = 0x24
+priv const STREAM_TYPE_PRIVATE: u8 = 0x06
+priv const STREAM_TYPE_AC3: u8 = 0x81
+priv const STREAM_TYPE_EAC3: u8 = 0x87
 
 /// 90 kHz MPEG-TS PTS clock ticks per second.
 pub const PTS_CLOCK: u64 = 90_000
@@ -129,13 +132,77 @@ priv fn is_audio_stream(stype: u8, descriptors: [u8]) -> bool {
         0x06 => {}
         _ => return false
     }
+    if dolby_stream_type(descriptors) is .Some(_) { return true }
     let at: u64 = 0
     while at + 2 <= descriptors.len() {
-        // AC-3, E-AC-3, DTS, AAC
-        if descriptors[at] == 0x6A || descriptors[at] == 0x7A || descriptors[at] == 0x7B || descriptors[at] == 0x7C { return true }
+        // DTS, AAC
+        if descriptors[at] == 0x7B || descriptors[at] == 0x7C { return true }
         at += 2 + descriptors[at + 1].to_u64()
     }
     false
+}
+
+/// The stream type of the AC-3 or E-AC-3 sound that the descriptors of a private stream name: DVB's own
+/// descriptors, or a registration.
+priv fn dolby_stream_type(descriptors: [u8]) -> Option<u8> {
+    let at: u64 = 0
+    while at + 2 <= descriptors.len() {
+        let body = at + 2
+        let next = body + descriptors[at + 1].to_u64()
+        match descriptors[at] {
+            0x6A => return .Some(STREAM_TYPE_AC3)
+            0x7A => return .Some(STREAM_TYPE_EAC3)
+            0x05 => if next >= body + 4 && next <= descriptors.len() {
+                let name = descriptors[body..(body + 4)]
+                if name == b"AC-3" { return .Some(STREAM_TYPE_AC3) }
+                if name == b"EAC3" { return .Some(STREAM_TYPE_EAC3) }
+            }
+            _ => {}
+        }
+        at = next
+    }
+    .None
+}
+
+/// The PMT packet with DVB's AC-3 and E-AC-3 under the stream types that Apple's player knows them by. It plays
+/// both, but gives no sound when they come as private data. `.None` if there is nothing to change, or if the section
+/// goes on in the next packet, where its checksum would be.
+pub fn name_dolby_sound(pkt: [u8], info: TsPacketInfo) -> Option<Vec<u8>> {
+    if !info.pusi || !info.has_payload || info.payload_offset >= TS_PACKET_SIZE { return .None }
+    let sec = info.payload_offset + 1 + pkt[info.payload_offset].to_u64()
+    if sec + 12 >= TS_PACKET_SIZE || pkt[sec] != 0x02 { return .None }
+    let sec_end = sec + 3 + (((pkt[sec + 1] & 0x0F).to_u64() << 8) | pkt[sec + 2].to_u64())
+    if sec_end > TS_PACKET_SIZE || sec_end < sec + 16 { return .None }
+    let limit = sec_end - 4
+    let out = slice_to_vec(pkt)
+    let changed = false
+    let pos = sec + 12 + (((pkt[sec + 10] & 0x0F).to_u64() << 8) | pkt[sec + 11].to_u64())
+    while pos + 5 <= limit {
+        let next = pos + 5 + (((pkt[pos + 3] & 0x0F).to_u64() << 8) | pkt[pos + 4].to_u64())
+        if pkt[pos] == STREAM_TYPE_PRIVATE && dolby_stream_type(pkt[(pos + 5)..std.num.min(next, limit)]) is .Some(named) {
+            out[pos] = named
+            changed = true
+        }
+        pos = next
+    }
+    if !changed { return .None }
+    let crc = section_crc(out.view_of()[sec..limit])
+    for i in 0..4u64 { out[limit + i] = ((crc >> (24 - i * 8)) & 0xFF).to_u8() }
+    .Some(out)
+}
+
+/// The CRC-32 that ends a PAT or PMT section.
+priv fn section_crc(bytes: [u8]) -> u64 {
+    let crc: u64 = 0xFFFF_FFFF
+    for b in bytes {
+        crc = crc ^ (b.to_u64() << 24)
+        for _ in 0..8u64 {
+            let carry = (crc & 0x8000_0000) != 0
+            crc = (crc << 1) & 0xFFFF_FFFF
+            if carry { crc = crc ^ 0x04C1_1DB7 }
+        }
+    }
+    crc
 }
 
 /// Extracts the 33-bit PTS (90 kHz ticks) from a PES header when PUSI is set.
@@ -218,6 +285,8 @@ pub struct TsSegmenter {
     /// Where a segment ends if nothing marks a better place. Video with keyframes gets `KEYFRAME_ROOM` times as much.
     pub max_seg_bytes: u64 = 2_097_152
     pub window_size: u64 = 6
+    /// Gives DVB's AC-3 and E-AC-3 the stream types Apple's player knows (`name_dolby_sound`).
+    pub name_dolby: bool = false
     pub next_seq: u64 = 1
     pub pmt_pid: Option<u16> = .None
     pub video_pid: Option<u16> = .None
@@ -300,14 +369,16 @@ priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
     }
 
     // Track PMT
+    let renamed: Option<Vec<u8>> = .None
     if s.pmt_pid is .Some(pmt) && info.pid == pmt {
+        if s.name_dolby { renamed = name_dolby_sound(pkt, info) }
         if parse_pmt_video_pid(pkt, info) is .Some((vpid, codec)) {
             s.video_pid = .Some(vpid)
             s.video_codec = codec
-            s.pmt_packet = slice_to_vec(pkt)
+            s.pmt_packet = match renamed { .Some(r) => r.clone(), .None => slice_to_vec(pkt) }
         } else if s.video_pid is .None && parse_pmt_audio_only_pid(pkt, info) is .Some(apid) {
             s.audio_pid = .Some(apid)
-            s.pmt_packet = slice_to_vec(pkt)
+            s.pmt_packet = match renamed { .Some(r) => r.clone(), .None => slice_to_vec(pkt) }
         }
     }
 
@@ -359,7 +430,10 @@ priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
         }
     }
 
-    s.current.push_bytes(pkt)
+    match renamed {
+        .Some(r) => s.current.push_bytes(r.view_of())
+        .None => s.current.push_bytes(pkt)
+    }
     cut
 }
 
