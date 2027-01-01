@@ -17,7 +17,7 @@ Accepted. The macOS check is not running in CI: `a7f2373` commented that job out
 ## Consequences
 
 - Downloads are about 4 to 6 MB.
-- The system decides which formats play. Windows shows no live HEVC or MPEG-2, and films in HEVC need a paid Microsoft extension. MP2, AC3 and DTS sound on macOS is still an open roadmap item.
+- The system decides which formats play. Windows shows no live HEVC or MPEG-2, and films in HEVC need a paid Microsoft extension. macOS has no DTS decoder, so channels with only DTS sound are silent there.
 - `scripts/bundle_windows` fails on any DLL that Windows doesn't include, and Linux CI fails on unexpected libraries. On macOS, nothing in CI enforces the rule while the job is off.
 
 ## Based on

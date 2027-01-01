@@ -277,6 +277,70 @@ test "a radio channel is cut by its sound's clock" {
     assert seg.get_segment(3) is .Some(d) && d[2] == 0x00 && d[188 + 1] == 0x50
 }
 
+/// An H.264 picture on 0x0100 and sound on 0x0101, as private data with these descriptors.
+priv fn make_dvb_pmt(descriptors: [u8]) -> Vec<u8> {
+    let p = make_pmt_with_codec(0x1000, 0x0100, STREAM_TYPE_H264)
+    p[7] = (23 + descriptors.len()).to_u8()
+    p[17] = STREAM_TYPE_H264; p[18] = 0xE1; p[19] = 0x00
+    p[22] = 0x06; p[23] = 0xE1; p[24] = 0x01
+    p[26] = descriptors.len().to_u8()
+    for i in 0..descriptors.len() { p[27 + i] = descriptors[i] }
+    p
+}
+
+/// The stream type such a sound is given, or 0 if it stays as it is.
+priv fn dolby_type_of(descriptors: [u8]) -> u8 {
+    let pmt = make_dvb_pmt(descriptors)
+    let .Some(info) = parse_ts_packet(pmt.view_of()) else { return 0 }
+    match name_dolby_sound(pmt.view_of(), info) { .Some(p) => p[22], .None => 0 }
+}
+
+test "DVB's AC-3 and E-AC-3 get the stream types Apple's player knows" {
+    // The check value of CRC-32/MPEG-2.
+    assert section_crc(b"123456789") == 0x0376_E6E7
+
+    let ac3 = make_dvb_pmt([0x0A, 0x04, 0x65, 0x6E, 0x67, 0x00, 0x6A, 0x01, 0x00])
+    let .Some(info) = parse_ts_packet(ac3.view_of()) else { assert false; return }
+    let .Some(named) = name_dolby_sound(ac3.view_of(), info) else { assert false; return }
+    assert named.len() == 188 && named[22] == 0x81
+    // A section and its checksum together come to zero; the rest of the packet is as it was.
+    let end: u64 = 5 + 3 + 23 + 9
+    assert section_crc(named.view_of()[5..end]) == 0
+    for i in 0..188u64 { assert i == 22 || (i >= end - 4 && i < end) || named[i] == ac3[i] }
+
+    assert dolby_type_of([0x7A, 0x01, 0x00]) == 0x87
+    assert dolby_type_of(b"\x05\x04AC-3") == 0x81 && dolby_type_of(b"\x05\x04EAC3") == 0x87
+    // Subtitles, DTS, another registration, and one that is cut short.
+    assert dolby_type_of([0x59, 0x01, 0x6A]) == 0 && dolby_type_of([0x7B, 0x01, 0x00]) == 0
+    assert dolby_type_of(b"\x05\x04HEVC") == 0 && dolby_type_of([0x05, 0x04, 0x41]) == 0 && dolby_type_of([]) == 0
+    // The checksum of a longer list is in the next packet.
+    let long = ac3.clone()
+    long[7] = 200
+    assert name_dolby_sound(long.view_of(), info) is .None
+
+    // Every PMT in the segments is changed, the repeated ones too, and only when asked.
+    let stream = make_pat(0x1000)
+    for i in 0..9u64 {
+        for b in ac3 { stream.push(b) }
+        for b in make_video_pes(0x0100, i * 90_000, true, .None) { stream.push(b) }
+    }
+    for on in [true, false] {
+        let seg = TsSegmenter.new(2.0, 6)
+        seg.name_dolby = on
+        assert seg.push(stream.view_of()) >= 3
+        let pmts: u64 = 0
+        for s in seg.segments {
+            for at in 0..(s.data.len() / 188) {
+                let pkt = s.data[(at * 188)..((at + 1) * 188)]
+                if (pkt[1] & 0x1F) != 0x10 { continue }
+                pmts += 1
+                assert pkt[22] == (if on { 0x81u8 } else { 0x06u8 })
+            }
+        }
+        assert pmts > seg.segments.len()
+    }
+}
+
 /// `pictures` half a second apart, each followed by `size` packets of its data and one of sound; `key` says which
 /// are keyframes.
 priv fn make_video_run(pictures: u64, size: u64, key: (u64) -> bool) -> Vec<u8> {
